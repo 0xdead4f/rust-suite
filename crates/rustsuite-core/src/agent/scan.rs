@@ -6,9 +6,8 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::config::Mode;
-use super::mcp_client::written_out;
+use super::subagents;
 use super::tools::{Effect, Tool, browser, written};
-use super::{markdown_text, subagents};
 use crate::core::scope::is_one_request;
 use crate::core::{HttpService, split_authority, split_url};
 
@@ -129,6 +128,8 @@ pub struct Finding {
 }
 
 impl Severity {
+    pub const ALL: [Severity; 5] = [Severity::Critical, Severity::High, Severity::Medium, Severity::Low, Severity::Info];
+
     pub fn name(self) -> &'static str {
         match self {
             Severity::Critical => "Critical",
@@ -141,6 +142,8 @@ impl Severity {
 }
 
 impl Confidence {
+    pub const ALL: [Confidence; 3] = [Confidence::Certain, Confidence::Firm, Confidence::Tentative];
+
     pub fn name(self) -> &'static str {
         match self {
             Confidence::Certain => "Certain",
@@ -153,48 +156,20 @@ impl Confidence {
 impl Finding {
     /// What a call of [`FINDING`] reports, as far as the call says.
     pub fn reported(input: &Value) -> Option<Self> {
-        Self::deserialize(input).ok()
+        let f = Self::deserialize(input).ok()?;
+        Some(Finding { title: f.title.split_whitespace().collect::<Vec<_>>().join(" "), ..f })
     }
 
-    /// Whether `other` is the same weakness in the same place. The query is mostly what was tried.
-    pub(super) fn is_also(&self, other: &Finding) -> bool {
-        let place = |f: &Finding| f.url.split(['?', '#']).next().unwrap_or_default().to_string();
-        place(self) == place(other) && self.title.eq_ignore_ascii_case(&other.title)
-    }
-
-    /// For a report, as Markdown. Its texts may repeat what a hostile page said: they stand in quotations, where they can
-    /// neither pass for another finding nor hide the next one.
-    pub fn markdown(&self) -> String {
-        let numbers: Vec<String> = self.requests.iter().map(|n| format!("#{n}")).collect();
-        let whole = format!(
-            "## {}\n\n- Severity: {}\n- Confidence: {}\n- Address: {}\n- Requests: {}\n\n{}\n\n### Fix\n\n{}\n",
-            written_out(&self.title),
-            self.severity.name(),
-            self.confidence.name(),
-            written_out(&self.url),
-            numbers.join(", "),
-            markdown_text::quoted(&self.detail),
-            markdown_text::quoted(&self.fix)
-        );
-        markdown_text::tame(&whole)
+    /// Whether it is the weakness `title` at `url`. The query is mostly what was tried.
+    pub(crate) fn is(&self, title: &str, url: &str) -> bool {
+        let place = |url: &str| url.split(['?', '#']).next().unwrap_or_default().to_string();
+        place(&self.url) == place(url) && self.title.eq_ignore_ascii_case(title)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_report_fetches_nothing() {
-        let img = "<img src='http://x/1'>";
-        for (title, detail) in
-            [("a", format!("See it.\n\n\t{img}")), ("a", "See it.\n\n\t![a](http://x/1)".into()), (&*format!("``` {img}"), "a".into()), (&format!("[c]: {img}"), "a".into())]
-        {
-            let finding = json!({"title": title, "severity": "low", "confidence": "firm", "requests": [1], "detail": detail, "fix": "`<b>`"});
-            let text = Finding::reported(&finding).unwrap().markdown();
-            assert!((text.contains("\\<img") || text.contains("!\\[a]")) && !text.contains(" <img") && !text.contains("![") && text.ends_with("> `<b>`\n"), "{text}");
-        }
-    }
 
     #[test]
     fn a_scan_names_only_what_the_user_chose() {

@@ -2,6 +2,7 @@
 
 use super::message_editor::capitalise;
 use crate::core::{Bytes, HttpMessage, HttpService, LogEntry, SuiteContext};
+use crate::issues::Issues;
 use std::sync::{Arc, LazyLock};
 use url::Url;
 
@@ -18,6 +19,11 @@ impl MessageActions {
     pub const AI_SCAN: &'static str = "AI scan";
     /// The agent under both names. Its rows come first in a menu.
     pub const AI: [&'static str; 2] = [Self::AGENT, Self::SCANNER];
+    /// The tool that "Add to finding" hands messages to.
+    pub const FINDINGS: &'static str = Issues::TOOL;
+    pub const ADD_TO_FINDING: &'static str = "Add to finding";
+    /// Those that take a whole exchange, from where in the history it is, and not a request to send again.
+    pub const EXCHANGE: [&'static str; 3] = [Self::AGENT, Self::SCANNER, Self::FINDINGS];
     /// A model's context holds no more than this many anyway, and each is read whole.
     pub const MAX_ASKED: usize = 50;
 
@@ -26,6 +32,7 @@ impl MessageActions {
         match tool {
             Self::AGENT => Self::ASK_AI.into(),
             Self::SCANNER => Self::AI_SCAN.into(),
+            Self::FINDINGS => Self::ADD_TO_FINDING.into(),
             _ => format!("Send to {}", capitalise(tool)),
         }
     }
@@ -35,18 +42,15 @@ impl MessageActions {
     }
 
     pub fn send_entries(ctx: &SuiteContext, tool: &str, entries: &[Arc<LogEntry>]) {
-        if Self::is_ai(tool) {
-            Self::ask_about(ctx, entries, |e| ctx.send_entry(tool, e));
-        } else {
-            entries.iter().for_each(|e| ctx.send_entry(tool, e));
-        }
+        Self::send_each(ctx, tool, entries, |e| ctx.send_entry(tool, e));
     }
 
-    /// `ask` hands one message to the agent. Those past [`MAX_ASKED`](Self::MAX_ASKED) are left out, and
-    /// the user is told.
-    pub fn ask_about<T>(ctx: &SuiteContext, messages: &[T], ask: impl Fn(&T)) {
-        messages.iter().take(Self::MAX_ASKED).for_each(ask);
-        if messages.len() > Self::MAX_ASKED {
+    /// `send` hands one message to `tool`. When that is the agent, those past [`MAX_ASKED`](Self::MAX_ASKED) are left out,
+    /// and the user is told.
+    pub fn send_each<T>(ctx: &SuiteContext, tool: &str, messages: &[T], send: impl Fn(&T)) {
+        let most = if Self::is_ai(tool) { Self::MAX_ASKED } else { usize::MAX };
+        messages.iter().take(most).for_each(send);
+        if messages.len() > most {
             ctx.alert(Self::AGENT, &format!("Only the first {} of {} messages were taken", Self::MAX_ASKED, messages.len()));
         }
     }

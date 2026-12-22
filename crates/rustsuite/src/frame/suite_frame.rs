@@ -513,6 +513,8 @@ impl SuiteFrame {
         let heard = bridge::connect(cx, |f: &mut SuiteFrame, batch: Vec<Heard>, cx| {
             for h in batch {
                 match h {
+                    // It asks first, and says itself that there is something new.
+                    Heard::Sent(tool) if tool == MessageActions::FINDINGS => {}
                     Heard::Sent(tool) => f.badge_tool(&tool, cx),
                     Heard::Alert => f.events_tip = Some(format!("{} events", f.ctx.alerts().len()).into()),
                 }

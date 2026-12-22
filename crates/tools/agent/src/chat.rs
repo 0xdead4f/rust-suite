@@ -20,6 +20,7 @@ use rustsuite_core::agent::model;
 use rustsuite_core::agent::skills::Skill;
 use rustsuite_core::agent::turn::{CLOSED, PAUSED, STOPPED};
 use rustsuite_ui::glyphs::{self, IconButton};
+use rustsuite_ui::markdown::copy_button;
 use rustsuite_ui::theme::palette;
 use rustsuite_ui::ui::{self, DialogKind, OptionDialog, UiFont as _};
 use rustsuite_ui::{bridge, empty_state, shell};
@@ -61,8 +62,6 @@ pub struct Chat {
     traced: bool,
     /// Whether the steps of the agent are listed rather than told in one line.
     unfolded: bool,
-    /// The findings of the project, while they are on show in place of a chat.
-    findings: Option<Vec<findings::Found>>,
     input: Entity<TextareaState>,
     attached: Vec<Attachment>,
     /// The question in the input, when it is one that was put before.
@@ -125,6 +124,14 @@ impl Chat {
         agent.chats.listen(move |id| {
             changes.post(id.to_string());
         });
+        let found = bridge::connect(cx, |v: &mut Self, _: Vec<()>, cx| v.recount(cx));
+        agent.ctx.issues().listen(move || {
+            found.post(());
+        });
+        let view = cx.entity().downgrade();
+        shell::opens(NAME, cx, move |id, window, cx| {
+            view.update(cx, |v, cx| v.go_to_chat(id, window, cx)).ok();
+        });
         agent.sink.connect(bridge::connect_in(window, cx, |v, _, window, cx| v.take(window, cx)));
         agent.scans.connect(bridge::connect_in(window, cx, |v, _, window, cx| v.take_scan(window, cx)));
         Chat {
@@ -139,7 +146,6 @@ impl Chat {
             shown: Shown::new(cx),
             traced: false,
             unfolded: false,
-            findings: None,
             input,
             attached: Vec::new(),
             editing: None,
@@ -165,7 +171,6 @@ impl Chat {
         if self.list.iter().any(|c| c.state == State::Waiting && changed.contains(&c.id)) {
             shell::badge_tool(NAME, cx);
         }
-        self.read_findings(cx);
         if all {
             // What is attached was the former project's.
             self.leave_edit(window, cx);
@@ -199,6 +204,24 @@ impl Chat {
         cx.notify();
     }
 
+    /// The findings of the project have changed, which the chats are listed with.
+    fn recount(&mut self, cx: &mut Context<Self>) {
+        // Only that: `follow` compares the rest with what it was.
+        for c in &mut self.list {
+            (c.findings, c.worst) = self.agent.ctx.issues().of_chat(&c.id);
+        }
+        cx.notify();
+    }
+
+    /// Put the chat `id` on show, which reported a finding, unless it is gone.
+    fn go_to_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agent.chats.list().iter().any(|c| c.id == id) {
+            self.show(Some(id.to_string()), window, cx);
+        } else {
+            ui::message_dialog(window, cx, DialogKind::Info, "Go to the chat", "The chat that reported this finding was deleted.");
+        }
+    }
+
     /// Put the chat `id` on show, or a new one.
     fn show(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_edit(window, cx);
@@ -207,7 +230,6 @@ impl Chat {
         self.models.update(cx, |m, cx| m.set_selected_value(&self.model.clone().into(), window, cx));
         self.traced &= id.is_some();
         self.open = id;
-        self.findings = None;
         self.shown = Shown::new(cx);
         self.refresh(window, cx);
         self.follow_pages();
@@ -266,7 +288,7 @@ impl Chat {
             let id = SharedString::from(c.id);
             let found = c.worst.map(|worst| {
                 let count = if c.findings == 1 { "1 finding".into() } else { format!("{} findings", c.findings) };
-                div().flex_none().text_color(findings::color(worst)).child(ui::text(count))
+                div().flex_none().text_color(ui::severity_color(worst)).child(ui::text(count))
             });
             let kind = c.scan.then(|| div().flex_none().child(ui::text("Scan")));
             // What it is at may be long, and is cut off first.
@@ -327,8 +349,8 @@ impl Chat {
         chats.into_iter().map(row).collect()
     }
 
-    /// The chats of the project, and the way to its findings.
-    fn side(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// The chats of the project.
+    fn side(&self, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let count = self.listed().count();
         let rows = if count > 0 {
@@ -339,28 +361,7 @@ impl Chat {
         };
         let new = ui::button("agent-new", "New chat").icon(glyphs::plus(12., p.text)).on_click(cx.listener(|v, _, window, cx| v.start(window, cx)));
         let head = div().flex_none().flex().flex_col().gap(px(8.)).p(px(10.)).child(new).child(ui::search_field(&self.search).id("agent-search"));
-        let (found, open) = (self.list.iter().map(|c| c.findings).sum::<usize>(), self.findings.is_some());
-        let worst = self.list.iter().filter_map(|c| c.worst).min();
-        let count = div().flex_none().text_color(worst.map_or(p.muted, findings::color)).child(ui::text(found.to_string()));
-        let row = ui::tab_stop(div().id("agent-findings-open"), true, true).role(Role::Button).aria_label(format!("Findings, {found}")).aria_selected(open);
-        let findings = ui::observed(row.on_click(cx.listener(|v, _, window, cx| v.show_findings(window, cx))), None, true, window, cx)
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(ui::tall(30.)))
-            .px(px(10.))
-            .mb(px(4.))
-            .border_y_1()
-            .border_color(ui::grid())
-            .cursor_pointer()
-            .plain_font()
-            .text_color(p.text)
-            .hover(|s| if open { s } else { s.bg(p.surface) })
-            .when(open, |d| d.bg(p.accent_light))
-            .child(div().flex_1().child(ui::text("Findings")))
-            .child(count);
-        div().size_full().flex().flex_col().bg(p.bg).child(head).child(findings).child(div().flex_1().min_h_0().child(rows))
+        div().size_full().flex().flex_col().bg(p.bg).child(head).child(div().flex_1().min_h_0().child(rows))
     }
 
     /// What is over the conversation.
@@ -389,11 +390,11 @@ impl Chat {
         });
         let toggle = glyphs::button("agent-list", glyphs::hamburger(16., color), tip, toggle);
         let toggle = toggle.role(Role::Button).aria_label(tip);
-        let title = if self.findings.is_some() { "Findings".into() } else { self.shown.title.clone() };
+        let title = self.shown.title.clone();
         let back = self.shown.errand.as_ref().map(|errand| {
             let tip = "Back to the chat";
             let button = glyphs::button("agent-back", glyphs::arrow(16., p.icon, 3), tip, ui::act(cx, Self::back)).role(Role::Button).aria_label(tip);
-            (button, folds::pill(written_out(&errand.agent), p.muted))
+            (button, ui::pill(written_out(&errand.agent), p.muted))
         });
         let (back, agent) = back.unzip();
         let views = self
@@ -409,7 +410,7 @@ impl Chat {
         // Where there is little room it goes to the title: the menu in the list copies the chat too.
         let copy = self.open.clone().filter(|_| !crowded).map(|id| {
             let chats = self.agent.chats.clone();
-            conversation::copy_button("agent-copy-chat", "Copy the chat as Markdown", move || markdown(&chats, &id), window, cx)
+            copy_button("agent-copy-chat", "Copy the chat as Markdown", move || markdown(&chats, &id), window, cx)
         });
         div()
             .flex_none()
@@ -425,11 +426,10 @@ impl Chat {
             .child(div().min_w_0().truncate().bold_font().text_color(p.text).child(ui::text(title)))
             .children(agent.map(|agent| agent.plain_font()))
             .child(div().flex_1())
-            .children(self.findings_buttons(cx))
             .children(fold)
             .children(copy)
             .children(views)
-            .when(self.findings.is_none(), |d| d.child(self.browser_button(cx)))
+            .child(self.browser_button(cx))
             .when(hidden, |d| d.child(glyphs::button("agent-new", glyphs::plus(16., p.icon), "New chat", ui::act(cx, Self::start))))
     }
 
@@ -443,9 +443,7 @@ impl Chat {
     /// The open chat and what is under it.
     fn main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = palette();
-        let found = self.findings_page(window, cx);
-        let on_findings = found.is_some();
-        let page = found.or_else(|| self.trace_page(cx)).unwrap_or_else(|| {
+        let page = self.trace_page(cx).unwrap_or_else(|| {
             if self.open.is_some() {
                 match self.shown.held {
                     Some((at, until)) if Instant::now() < until => {
@@ -460,9 +458,6 @@ impl Chat {
             }
         });
         let main = div().size_full().min_w_0().flex().flex_col().child(self.bar(window, cx)).child(div().flex_1().min_h_0().bg(p.content).child(page));
-        if on_findings {
-            return main;
-        }
         let main = main.children(self.card(cx));
         if self.shown.errand.is_some() { main.child(self.errand(cx)) } else { main.child(self.composer(window, cx)) }
     }
@@ -496,7 +491,7 @@ impl Render for Chat {
         let page = if self.list_hidden || no_list {
             main
         } else {
-            let side = resizable_panel().size(px(ui::em(220.))).child(self.side(window, cx));
+            let side = resizable_panel().size(px(ui::em(220.))).child(self.side(cx));
             h_resizable("agent-split").with_state(&self.divider).child(side).child(resizable_panel().child(main)).into_any_element()
         };
         div().size_full().bg(palette().bg).child(page)
@@ -578,8 +573,8 @@ fn chat_menu(view: WeakEntity<Chat>, agent: &Arc<Agent>, c: &Summary, browses: b
     let (agent, id, title, busy) = (agent.clone(), c.id.clone(), c.title.clone(), c.state != State::Idle);
     let findings = match c.findings {
         0 => "",
-        1 => " Its finding is deleted with it.",
-        _ => " Its findings are deleted with it.",
+        1 => " Its finding stays in Issue.",
+        _ => " Its findings stay in Issue.",
     };
     move |menu, _, _| {
         let (stopped, renamed, deleted) = ((agent.clone(), id.clone()), (agent.clone(), id.clone(), title.clone()), (agent.clone(), id.clone(), title.clone()));

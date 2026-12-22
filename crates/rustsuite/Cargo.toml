@@ -17,6 +17,7 @@ rustsuite-proxy = { path = "../tools/proxy" }
 rustsuite-intruder = { path = "../tools/intruder" }
 rustsuite-repeater = { path = "../tools/repeater" }
 rustsuite-agent = { path = "../tools/agent" }
+rustsuite-issue = { path = "../tools/issue" }
 gpui-kit = "=0.12.0"
 parking_lot = "0.12"
 async-channel = "2.5.0"

@@ -12,12 +12,11 @@ use rustsuite_core::agent::trace::{self, Address, Did, Entry, How, Tokens, Total
 use rustsuite_core::core::group_thousands;
 use rustsuite_core::ui::AlertsPanel;
 use rustsuite_ui::theme::{RADIUS, hex, is_dark, palette};
-use rustsuite_ui::ui::{self, UiFont as _};
+use rustsuite_ui::ui::{self, UiFont as _, pill};
 use rustsuite_ui::{empty_state, glyphs};
 
 use super::Chat;
 use super::conversation::{dollars, first_line, short, telling};
-use super::folds::pill;
 use super::logged;
 
 const NONE: &str = "Each request to the model and each call of a tool is listed here from the next question on, with its time, tokens and addresses.";

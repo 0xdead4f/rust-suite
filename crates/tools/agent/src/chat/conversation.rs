@@ -8,7 +8,7 @@ use gpui_kit::base::{SelectableText, TestTextExt as _, spring};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rustsuite_core::agent::chats::{self, Errand, Helper, Line, Reply, State};
@@ -16,8 +16,9 @@ use rustsuite_core::agent::mcp_client::written_out;
 use rustsuite_core::agent::turn::{History, STOPPED};
 use rustsuite_core::agent::{clip, markdown_text, model, subagents};
 use rustsuite_ui::glyphs::{self, IconButton};
+use rustsuite_ui::markdown::{copy_button, markdown};
 use rustsuite_ui::theme::{RADIUS, palette};
-use rustsuite_ui::ui::{self, OptionDialog, UiFont as _};
+use rustsuite_ui::ui::{self, UiFont as _};
 use serde_json::Value;
 
 use super::trace::Traced;
@@ -32,8 +33,6 @@ pub(super) const MAX_TELLING: usize = 200;
 const MAX_MEANT: usize = 40_000;
 /// A click so soon after the card came was aimed at what was there before it.
 const UNSEEN: Duration = Duration::from_millis(500);
-/// For how long a copy button shows that it did.
-const COPIED: Duration = Duration::from_millis(1500);
 
 /// The open chat as it was last read.
 pub struct Shown {
@@ -397,34 +396,6 @@ impl Chat {
     }
 }
 
-/// The text may repeat what a hostile page said: it fetches no picture, and a link is followed only once the user has seen where to.
-pub(super) fn markdown(view: &Entity<TextViewState>) -> TextView {
-    TextView::new(view)
-        .selectable(true)
-        .image_source(|_| Arc::new(Image::empty()).into())
-        .code_block_actions(|code, window, cx| {
-            let code = code.code();
-            // What the button keeps is not kept apart by block.
-            copy_button((ElementId::from("agent-copy"), code.clone()), "Copy", move || code.to_string(), window, cx)
-        })
-        .on_link_click(|url, _, window, cx| {
-            if !["https://", "http://"].iter().any(|scheme| url.starts_with(scheme)) {
-                return;
-            }
-            let (shown, url) = (SharedString::from(written_out(url)), url.clone());
-            OptionDialog::new("Open this address in the browser?").buttons(&["Cancel", "Open"]).show(
-                window,
-                cx,
-                move |_, _| ui::text(shown.clone()).into_any_element(),
-                move |answer, _, cx| {
-                    if answer == Some(1) {
-                        cx.open_url(&url);
-                    }
-                },
-            );
-        })
-}
-
 /// The name of something attached.
 pub(super) fn chip(label: &str) -> Div {
     div().max_w(px(ui::em(320.))).truncate().child(ui::text(written_out(label)))
@@ -448,28 +419,6 @@ pub(super) fn boxed(id: impl Into<ElementId>, text: &str, window: &mut Window, c
     // Beside the scrollbar.
     let copy = div().absolute().top(px(3.)).right(px(14.)).rounded(px(RADIUS)).bg(palette().content).child(copy);
     div().relative().child(scrolling(id, BOX, div().mono_font(cx).child(plain("text", text)))).child(copy).into_any_element()
-}
-
-/// A button that copies what `text` gives once it is clicked, and shows for a while that it did.
-pub(super) fn copy_button(id: impl Into<ElementId>, tip: &'static str, text: impl Fn() -> String + 'static, window: &mut Window, cx: &mut App) -> IconButton {
-    let id = id.into();
-    let copied = window.use_keyed_state((id.clone(), "copied"), cx, |_, _| None::<Task<()>>);
-    let (tip, glyph) = if copied.read(cx).is_some() { ("Copied", glyphs::tick(14., palette().ok)) } else { (tip, glyphs::copy(14., palette().icon)) };
-    let copy = move |_: &mut Window, cx: &mut App| {
-        cx.write_to_clipboard(ClipboardItem::new_string(text()));
-        copied.update(cx, |shown, cx| {
-            *shown = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(COPIED).await;
-                this.update(cx, |shown, cx| {
-                    *shown = None;
-                    cx.notify();
-                })
-                .ok();
-            }));
-            cx.notify();
-        });
-    };
-    glyphs::button(id, glyph, tip, copy).role(Role::Button).aria_label(tip)
 }
 
 fn act_button(id: impl Into<ElementId>, glyph: fn(f32, Hsla) -> glyphs::Glyph, tip: &'static str, act: impl Fn(&mut Window, &mut App) + 'static) -> IconButton {

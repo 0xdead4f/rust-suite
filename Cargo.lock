@@ -6985,6 +6985,7 @@ dependencies = [
  "rustsuite-agent",
  "rustsuite-core",
  "rustsuite-intruder",
+ "rustsuite-issue",
  "rustsuite-proxy",
  "rustsuite-repeater",
  "rustsuite-target",
@@ -7064,6 +7065,18 @@ dependencies = [
  "gpui-kit",
  "parking_lot",
  "rustsuite-core",
+ "rustsuite-ui",
+ "serde_json",
+]
+
+[[package]]
+name = "rustsuite-issue"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "parking_lot",
+ "rustsuite-core",
+ "rustsuite-proxy",
  "rustsuite-ui",
  "serde_json",
 ]

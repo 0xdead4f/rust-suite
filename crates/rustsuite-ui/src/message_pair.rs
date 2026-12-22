@@ -30,8 +30,7 @@ impl MessagePair {
     /// The response editor gives up its dock to the pair and describes the request in its
     /// Inspector.
     pub fn new(req: Entity<MessageEditor>, resp: Entity<MessageEditor>, cx: &mut Context<Self>) -> Self {
-        let r = resp.downgrade();
-        req.update(cx, |e, _| e.set_related_response(move |cx| r.upgrade().map(|r| r.read(cx).message().clone())));
+        req.update(cx, |e, _| e.set_related_response(resp.downgrade()));
         let pair = cx.entity().downgrade();
         // Under the two tabs the request stands alone, so it takes the switch too.
         let layout = move |on_request: bool| {

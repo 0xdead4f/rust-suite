@@ -259,7 +259,7 @@ impl Chat {
     /// Whether the list of chats, and the conversation too, make room for the browser.
     pub(super) fn crowded(&self, window: &Window) -> (bool, bool) {
         let width = f32::from(window.viewport_size().width);
-        let open = self.browser_open() && self.findings.is_none();
+        let open = self.browser_open();
         (open && width < ROOM_FOR_LIST, open && width < ROOM_FOR_BOTH)
     }
 
@@ -382,7 +382,7 @@ impl Chat {
 
     /// The browser, while it is on show.
     pub(super) fn browser_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.browser_open() || self.findings.is_some() {
+        if !self.browser_open() {
             self.pages.view = None;
             return None;
         }
@@ -524,8 +524,8 @@ impl Chat {
         ui::observed(tab, None, true, window, cx)
             .children(mark)
             .child(div().min_w_0().truncate().child(ui::text(title)))
-            .children(now.agent.and_then(|a| a.name).map(|name| folds::pill(written_out(&name), p.muted)))
-            .children(now.asked.map(|_| folds::pill("Needs you", p.accent)))
+            .children(now.agent.and_then(|a| a.name).map(|name| ui::pill(written_out(&name), p.muted)))
+            .children(now.asked.map(|_| ui::pill("Needs you", p.accent)))
             .child(close)
             .into_any_element()
     }

@@ -27,6 +27,7 @@ use super::subagents::{self, Subagent};
 use super::trace::{How, Visit};
 use super::{clip, mcp_client, skills};
 use crate::core::{HttpMessage, HttpMode, HttpService, LogEntry, ScopeRule, SuiteContext, rooted, split_url};
+use crate::issues::address;
 use crate::proxy::proxy_server::ProxyServer;
 
 pub const INSTRUCTIONS: &str = "RustSuite is a web security testing suite. These tools read the traffic it has recorded and \
@@ -197,10 +198,8 @@ fn finding() -> Tool {
             finding.requests.retain(|n| seen.insert(*n));
             let shown = finding.requests.iter().map(|n| traffic::entry(run, *n)).collect::<Result<Vec<_>, _>>()?;
             let Some(first) = shown.first().filter(|_| !finding.title.is_empty()) else { return Err("Give a title, and the number of a request that shows it.".into()) };
-            // Where it went, which is not always what its first line says.
-            let query = first.request_query();
-            finding.url = format!("{}{}{}{query}", first.service().url(), rooted(&first.request_path()), if query.is_empty() { "" } else { "?" });
-            if chat.report(finding) { Ok("It is on the list of findings.".into()) } else { Err("The list has this finding for this address already.".into()) }
+            finding.url = address(first);
+            chat.report(run.ctx, finding).map(str::to_string).map_err(str::to_string)
         },
     );
     Tool { group: "Findings and subagents".into(), ..tool.freely() }

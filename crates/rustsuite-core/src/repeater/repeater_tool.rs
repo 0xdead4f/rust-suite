@@ -213,6 +213,8 @@ pub struct RepeaterTab {
     overrides: HashMap<String, String>,
     history: Vec<Snapshot>,
     history_pos: isize,
+    /// What the response of a tab from the project file answers.
+    restored: Option<(HttpService, HttpMessage)>,
     worker: Option<SendWorker>,
     opened_empty: bool,
     ctx: Arc<SuiteContext>,
@@ -277,6 +279,7 @@ impl RepeaterTab {
             overrides: HashMap::new(),
             history: Vec::new(),
             history_pos: -1,
+            restored: None,
             worker: None,
             opened_empty: req.raw().is_empty(),
             ctx,
@@ -573,6 +576,13 @@ impl RepeaterTab {
         self.history_pos
     }
 
+    /// Where the request went that the response on show answers, and that request; the tab may hold another by now. `None`
+    /// before the first send.
+    pub fn answered(&self) -> Option<(HttpService, HttpMessage)> {
+        let sent = usize::try_from(self.history_pos).ok().and_then(|i| self.history.get(i));
+        sent.map(|s| (s.svc.clone(), HttpMessage::new(s.request.clone()))).or_else(|| self.restored.clone())
+    }
+
     /// Drops any forward entries.
     fn push_history(&mut self, s: Snapshot) {
         self.history.truncate((self.history_pos + 1) as usize);
@@ -666,6 +676,8 @@ pub struct RepeaterTabState {
     pub secure: bool,
     pub req: Option<HttpMessage>,
     pub resp: Option<HttpMessage>,
+    /// What `resp` answers.
+    pub sent: Option<(HttpService, HttpMessage)>,
     pub notes: String,
 }
 
@@ -940,6 +952,7 @@ impl RepeaterTool {
                 secure: t.ssl,
                 req: Some(HttpMessage::new(t.request.clone())),
                 resp: Some(t.response.clone()),
+                sent: t.answered(),
                 notes: t.notes.clone(),
             })
             .collect();
@@ -957,8 +970,12 @@ impl RepeaterTool {
             let svc = HttpService::new(s.host.unwrap_or_else(|| "127.0.0.1".into()), s.port, s.secure);
             let i = self.new_tab(Some(svc), Some(s.req.unwrap_or_default()), s.title.as_deref());
             self.tabs[i].notes = s.notes;
+            let tab = &mut self.tabs[i];
+            tab.restored = s.sent;
             if let Some(resp) = s.resp.filter(|r| !r.raw().is_empty()) {
-                self.tabs[i].response = resp;
+                // An earlier release did not say what it answers.
+                tab.restored = tab.restored.take().or_else(|| Some((tab.service(), HttpMessage::new(tab.request.clone()))));
+                tab.response = resp;
             }
         }
         let numbered = self.tabs.iter().filter(|t| !t.title.is_empty() && t.title.bytes().all(|b| b.is_ascii_digit()));

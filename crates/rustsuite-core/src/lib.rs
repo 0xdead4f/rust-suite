@@ -5,6 +5,7 @@ pub mod agent;
 pub mod browser;
 pub mod core;
 pub mod intruder;
+pub mod issues;
 pub mod proxy;
 pub mod repeater;
 pub mod target;

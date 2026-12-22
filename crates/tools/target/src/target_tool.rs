@@ -376,8 +376,10 @@ impl SiteMapView {
                 }
                 pick
             });
-            let Some(le) = items.read(cx).delegate().entry_at(row) else { return menu };
-            let Some(entries) = core.contents_menu(&le) else { return menu };
+            let d = items.read(cx).delegate();
+            let Some(le) = d.entry_at(row) else { return menu };
+            let selected: Vec<_> = d.selected_rows().into_iter().filter_map(|row| d.entry_at(row)).collect();
+            let Some(entries) = core.contents_menu(&le, &selected) else { return menu };
             items.update(cx, |t, cx| t.set_right_clicked_row(None, cx));
             if changed {
                 let _ = me.update(cx, |v, cx| v.follow_item(cx));

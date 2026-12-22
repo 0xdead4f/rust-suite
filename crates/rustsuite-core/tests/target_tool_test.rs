@@ -326,9 +326,9 @@ fn the_node_menus_read_as_the_reference() {
         ["(2 items selected)", "-", "Add to scope", "Remove from scope", "-", "Delete selected items", "Copy URLs in selected items", "Save selected items",]
     );
     assert_eq!(labels(&t.tree_menu(two[0], &two[..1]))[0], "# https://shop.test/about");
-    assert_eq!(labels(&t.contents_menu(&s.home).expect("the host stands for it"))[0], "# https://shop.test/");
-    assert_eq!(labels(&t.contents_menu(&s.img).expect("hidden, but in the map"))[0], "# https://shop.test/logo.png");
-    assert!(t.contents_menu(&page("/", "200 OK", "text/html", "")).is_none(), "the proxy history's menu instead");
+    assert_eq!(labels(&t.contents_menu(&s.home, &[]).expect("the host stands for it"))[0], "# https://shop.test/");
+    assert_eq!(labels(&t.contents_menu(&s.img, &[]).expect("hidden, but in the map"))[0], "# https://shop.test/logo.png");
+    assert!(t.contents_menu(&page("/", "200 OK", "text/html", ""), &[]).is_none(), "the proxy history's menu instead");
 }
 
 #[test]
@@ -402,9 +402,10 @@ fn ask_ai_comes_first_and_takes_the_requested_items_of_every_chosen_node_once() 
     let links = [about, row(&rows, "lib.js").key];
     assert!(labels(&t.tree_menu(about, &links)).contains(&"Ask AI [off]".to_string()), "nothing of these was requested");
     // A link alone can be asked about; there is no exchange of it to scan.
-    ctx.register_sink(MessageActions::SCANNER, sink);
-    assert_eq!(labels(&t.node_menu(about))[2..4], ["Ask AI", "AI scan [off]"]);
-    assert_eq!(labels(&t.node_menu(q))[2..4], ["Ask AI", "AI scan"]);
+    ctx.register_sink(MessageActions::SCANNER, sink.clone());
+    ctx.register_sink(MessageActions::FINDINGS, sink);
+    assert_eq!(labels(&t.node_menu(about))[2..5], ["Ask AI", "AI scan [off]", "Add to finding [off]"]);
+    assert_eq!(labels(&t.node_menu(q))[2..5], ["Ask AI", "AI scan", "Add to finding"]);
 }
 
 #[test]

@@ -18,7 +18,7 @@ use rustsuite_ui::theme::palette;
 use rustsuite_ui::ui::{self, DialogKind, OptionDialog, UiFont as _};
 use rustsuite_ui::{bridge, settings_dialog};
 
-use crate::{Agent, NAME, tab_leaves};
+use crate::{Agent, NAME};
 
 mod files;
 mod mcp;
@@ -107,7 +107,7 @@ fn on_typed(field: &Entity<InputState>, window: &mut Window, cx: &mut App, take:
 
 fn area(id: &'static str, state: &Entity<TextareaState>, height: f32, cx: &App) -> impl IntoElement + use<> {
     let text = Textarea::new(state).appearance(false).h_full().mono_font(cx);
-    tab_leaves(div()).id(id).test_support().w_full().h(px(ui::tall(height))).border_1().border_color(ui::grid()).bg(palette().content).child(text)
+    ui::tab_leaves(div()).id(id).test_support().w_full().h(px(ui::tall(height))).border_1().border_color(ui::grid()).bg(palette().content).child(text)
 }
 
 type Body = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;

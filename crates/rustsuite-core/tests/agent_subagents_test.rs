@@ -263,11 +263,11 @@ fn helpers_scans_and_findings() {
             && reported[6].1.text.contains("no tool called annotate"),
         "{made:?}"
     );
-    let findings = chats.findings();
-    let listed: Vec<_> = findings.iter().map(|(_, f)| (f.severity, f.confidence, f.url.strip_prefix(&site.url()).unwrap())).collect();
-    let want = [(Severity::Critical, Confidence::Certain, "/a?id=2"), (Severity::High, Confidence::Certain, "/a?id=1")];
+    let findings = ctx.issues().all();
+    let listed: Vec<_> = findings.iter().map(|i| (i.finding.severity, i.finding.confidence, i.finding.url.strip_prefix(&site.url()).unwrap())).collect();
+    let want = [(Severity::High, Confidence::Certain, "/a?id=1"), (Severity::Critical, Confidence::Certain, "/a?id=2")];
     assert_eq!(listed, want, "it takes the place of what was less sure there, and of nothing else");
-    assert!(findings[0].1.markdown().contains("## Hole in id") && findings[0].0 == active);
+    assert!(findings[0].markdown().contains("## Hole in id") && findings[0].chat.as_ref() == Some(&active));
     let listed = chats.list().remove(0);
     assert!(
         listed.scan
@@ -296,15 +296,19 @@ fn helpers_scans_and_findings() {
     wait("the question", || state(&chats, &active) == State::Waiting);
     chats.stop(&active);
     wait("the stop", || state(&chats, &active) == State::Idle);
-    for (chat, finding) in &findings {
-        chats.forget_finding(chat, &finding.id);
-    }
-    assert!(chats.findings().is_empty());
+    ctx.issues().remove(&[findings[1].finding.id.clone()]);
+    assert_eq!(chats.list().iter().find(|c| c.id == active).map(|c| (c.findings, c.worst)), Some((1, Some(Severity::High))));
+    ctx.issues().clear();
     let mut again = chats.save().unwrap();
     let again = again["chats"].as_array_mut().unwrap().iter_mut().find(|c| c.as_str().unwrap().contains("You may send test requests")).unwrap().take();
     let mut half: Value = serde_json::from_str(again.as_str().unwrap()).unwrap();
     half["history"]["messages"].as_array_mut().unwrap().truncate(1);
+    // Where an earlier release kept them.
+    assert!(half.get("findings").is_none());
+    half["findings"] = json!([{"id": "7", "title": "Old", "severity": "low", "confidence": "firm", "url": "http://x/", "requests": [1], "detail": "d", "fix": "f"}]);
     chats.restore(json!({"v": 1, "chats": [half.to_string()]}));
+    let adopted = ctx.issues().all();
+    assert!(adopted.len() == 1 && adopted[0].finding.title == "Old" && adopted[0].chat.as_ref() == Some(&active));
     chats.retry(&active, MODEL);
     wait("the question", || state(&chats, &active) == State::Waiting);
     chats.stop(&active);

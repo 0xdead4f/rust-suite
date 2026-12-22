@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{GlobalState, ObservedElement, TestSupportExt as _};
 use gpui_kit::component::dialog::Dialog;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{IndentInline, Input, InputEvent, InputState, OutdentInline};
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Selectable, WindowExt as _};
@@ -23,6 +23,7 @@ use crate::theme::rounded_border::{disabled_outline, rounded_border};
 use crate::theme::{self, DEFAULT_FONT_SIZE, hex, is_dark, palette, shade};
 
 pub use crate::theme::flat_combo_box::{ComboItem, ComboState, combo, combo_state, combo_width};
+use rustsuite_core::agent::scan::Severity;
 use rustsuite_core::ui::{Hotkeys, KeyPress};
 pub use rustsuite_core::ui::{note_size, sentence, tip, truncate};
 
@@ -252,6 +253,8 @@ pub(crate) fn init(cx: &mut App) {
         // On macOS the kit selects to the start of the line with the key of "Ask AI"; Shift+Cmd+Left still does.
         KeyBinding::new("ctrl-shift-a", NoAction, Some("Input")),
     ]);
+    // The kit's own selection, which our tables do not use, would keep these from the page around one that Tab reaches.
+    cx.bind_keys(["up", "down"].map(|key| KeyBinding::new(key, NoAction, Some("SuiteRows > DataTable"))));
     #[cfg(target_os = "linux")]
     primary::init(cx);
 }
@@ -724,6 +727,19 @@ pub fn end_typing<T: EventEmitter<InputEvent>>(state: &Entity<T>) -> impl Fn(&Mo
     move |_, _, cx| state.update(cx, |_, cx| cx.emit(InputEvent::Blur))
 }
 
+/// In the text area in `around`, Tab goes on to the next control, as in any other field of the suite.
+pub fn tab_leaves<E: InteractiveElement>(around: E) -> E {
+    around
+        .capture_action(|_: &IndentInline, window, cx| {
+            cx.stop_propagation();
+            window.focus_next(cx);
+        })
+        .capture_action(|_: &OutdentInline, window, cx| {
+            cx.stop_propagation();
+            window.focus_prev(cx);
+        })
+}
+
 pub fn search_state(window: &mut Window, cx: &mut Context<InputState>) -> InputState {
     InputState::new(window, cx).placeholder("Search")
 }
@@ -965,33 +981,67 @@ impl RenderOnce for Section {
     }
 }
 
-/// A joined run of mutually exclusive views; the choice is the caller's.
-pub fn segmented(id: impl Into<ElementId>, labels: &[&str], selected: usize, on_choose: impl Fn(usize, &mut Window, &mut App) + 'static) -> Div {
+/// A word set apart from the text around it.
+pub fn pill(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div().flex_none().px(px(6.)).rounded(px(theme::RADIUS)).border_1().border_color(color.opacity(0.5)).text_color(color).child(crate::ui::text(text))
+}
+
+/// What stands for how bad a finding is.
+pub fn severity_color(severity: Severity) -> Hsla {
     let p = palette();
-    let id: ElementId = id.into();
-    let on_choose = Rc::new(on_choose);
-    let n = labels.len();
-    div().flex().flex_none().children(labels.iter().enumerate().map(|(i, text)| {
-        let on = i == selected;
-        let f = on_choose.clone();
-        button_stop(div().id((id.clone(), i.to_string())), true, true)
-            .flex()
-            .items_center()
-            .justify_center()
-            .pt(px(5.))
-            .pb(px(5.))
-            .pl(px(12.))
-            .pr(px(12.))
-            .bg(if on { p.control } else { p.segment_off })
-            .when(i == 0, |d| d.rounded_l(px(theme::RADIUS / 2.0)))
-            .when(i + 1 == n, |d| d.rounded_r(px(theme::RADIUS / 2.0)))
-            .plain_font()
-            .line_height(px(font_height()))
-            .text_color(if on { white() } else { p.text })
-            .cursor_pointer()
-            .on_click(move |_, window, cx| f(i, window, cx))
-            .child(crate::ui::text(text.to_string()))
-    }))
+    match severity {
+        Severity::Critical | Severity::High => p.error_red,
+        Severity::Medium => hex(if is_dark() { 0xF0A040 } else { 0xB86200 }),
+        Severity::Low => p.control,
+        Severity::Info => p.muted,
+    }
+}
+
+/// A joined run of mutually exclusive views; the choice is the caller's.
+pub fn segmented(id: impl Into<ElementId>, labels: &[&str], selected: usize, on_choose: impl Fn(usize, &mut Window, &mut App) + 'static) -> Segmented {
+    Segmented { id: id.into(), labels: labels.iter().map(|l| l.to_string().into()).collect(), selected, on_choose: Rc::new(on_choose) }
+}
+
+type OnChoose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct Segmented {
+    id: ElementId,
+    labels: Vec<SharedString>,
+    selected: usize,
+    on_choose: OnChoose,
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = palette();
+        let n = self.labels.len();
+        div().flex().flex_none().children(self.labels.into_iter().enumerate().map(|(i, text)| {
+            let on = i == self.selected;
+            let f = self.on_choose.clone();
+            let segment = button_stop(div().id((self.id.clone(), i.to_string())), true, true)
+                .flex()
+                .items_center()
+                .justify_center()
+                .pt(px(5.))
+                .pb(px(5.))
+                .pl(px(12.))
+                .pr(px(12.))
+                .bg(if on { p.control } else { p.segment_off })
+                .when(i == 0, |d| d.rounded_l(px(theme::RADIUS / 2.0)))
+                .when(i + 1 == n, |d| d.rounded_r(px(theme::RADIUS / 2.0)))
+                .plain_font()
+                .line_height(px(font_height()))
+                .text_color(if on { white() } else { p.text })
+                .cursor_pointer()
+                .role(Role::RadioButton)
+                .aria_label(text.clone())
+                .aria_toggled(on.into())
+                .on_click(move |_, window, cx| f(i, window, cx))
+                .child(crate::ui::text(text));
+            observed(segment, None, true, window, cx)
+        }))
+    }
 }
 
 /// A modal dialog: an optional message mark, the content, and the buttons at the right.

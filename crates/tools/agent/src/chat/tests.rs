@@ -18,6 +18,7 @@ use rustsuite_core::agent::chats::{Line, Question, Reply, State};
 use rustsuite_core::agent::skills::{self, Skill};
 use rustsuite_core::agent::{config, model};
 use rustsuite_core::core::{HttpMessage, HttpService, SuiteContext, ToolModule};
+use rustsuite_core::issues::{Issues, Status};
 use rustsuite_core::proxy::{EmbeddedBrowser, MatchReplaceRule, ProxyServer};
 use rustsuite_core::ui::MessageActions;
 use rustsuite_ui::message_editor::MessageEditor;
@@ -712,17 +713,31 @@ fn a_scan_runs_behind_and_leaves_its_findings(cx: &mut TestAppContext) {
         !t.has("AI scan finished")
     });
 
-    tab.click("agent-findings-open");
-    assert!(tab.has("The price is taken from the form") && tab.has("https://shop.example/buy?price=1"), "{:?}", tab.texts());
-    tab.act(|window, cx| window.click(("agent-found", 0usize), cx));
+    // The finding is in the Issue tool, to which its card leads.
+    let (issue, id) = (tab.agent.ctx.issues().all().remove(0), tab.agent.chats.list().remove(0).id);
+    assert_eq!((issue.finding.url.as_str(), issue.chat.as_ref()), ("https://shop.example/buy?price=1", Some(&id)));
+    let led = Rc::new(RefCell::new(String::new()));
+    let to = led.clone();
+    tab.act(|_, cx| shell::opens(Issues::TOOL, cx, move |id, _, _| *to.borrow_mut() = id.into()));
+    tab.act(|window, cx| window.click(("agent-finding", 1usize), cx));
     tab.wait("its text", |t| t.texts().iter().any(|text| text.contains("Look it up.")));
-    tab.act(|window, cx| window.click("agent-found-chat", cx));
-    assert!(tab.read(|v, _| v.findings.is_none() && v.open.is_some()));
-    let id = tab.agent.chats.list().remove(0).id;
-    let found = tab.agent.chats.findings().remove(0).1.id;
-    tab.click("agent-findings-open");
-    tab.agent.chats.forget_finding(&id, &found);
-    tab.wait("the empty page", |t| t.read(|v, _| v.findings.as_ref().is_some_and(Vec::is_empty)));
+    tab.click("agent-finding-open");
+    assert_eq!((tab.front.borrow().as_str(), led.borrow().as_str()), (Issues::TOOL, issue.finding.id.as_str()));
+
+    // And from there back to the chat.
+    let view = tab.view.clone();
+    tab.act(|window, cx| view.update(cx, |v, cx| v.show(None, window, cx)));
+    tab.act(|_, cx| shell::open(NAME, &id, cx));
+    assert!(tab.front.borrow().as_str() == NAME && tab.read(|v, _| v.open.as_ref() == Some(&id)));
+
+    // What turned out to be nothing is not counted, and deleting the chat does not delete it.
+    assert!(tab.has("1 finding"));
+    tab.agent.ctx.issues().edit(&issue.finding.id, |issue| issue.status = Status::FalsePositive);
+    tab.wait("the count to go", |t| !t.has("1 finding"));
+    tab.agent.chats.delete(&id);
+    assert_eq!(tab.agent.ctx.issues().all().len(), 1);
+    tab.act(|_, cx| shell::open(NAME, &id, cx));
+    tab.wait("the notice", |t| t.has("The chat that reported this finding was deleted."));
 }
 
 #[gpui_kit::test]

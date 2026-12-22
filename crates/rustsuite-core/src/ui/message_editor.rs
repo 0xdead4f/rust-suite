@@ -261,6 +261,11 @@ impl MessageEditorModel {
         self.load_active_from_message();
     }
 
+    /// Where the message goes now.
+    pub fn set_service(&mut self, svc: HttpService) {
+        self.service = Some(svc);
+    }
+
     /// Another message in place of the one being edited, as one edit for the user to undo.
     pub fn replace_message(&mut self, svc: HttpService, m: HttpMessage) {
         self.service = Some(svc);

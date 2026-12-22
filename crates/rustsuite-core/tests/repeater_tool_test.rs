@@ -616,6 +616,13 @@ fn the_state_round_trips_and_the_numbers_carry_on() {
     assert_eq!(other.tab(2).service(), HttpService::new("127.0.0.1", 9000, false));
     assert!(other.tab(2).request.is_empty());
     assert_eq!(other.tab(2).response().status_code(), 204);
+    assert_eq!(other.tab(0).answered(), None);
+    // What a response answers comes back with it, whatever the request is by now.
+    let mut sent = back.clone();
+    (sent[0].resp, sent[0].sent) = (Some(HttpMessage::new(b"HTTP/1.1 200 OK\r\n\r\n".to_vec())), Some((HttpService::new("was.example", 80, false), get("/was"))));
+    let mut again = RepeaterTool::new(Arc::clone(&ctx), Arc::clone(&listener));
+    again.restore_state(sent.clone());
+    assert_eq!((again.tab(0).answered(), again.save_state()), (sent[0].sent.clone(), Some(sent)));
     assert!(other.tab(0).response().raw().is_empty());
     let i = other.new_tab(None, None, None);
     assert_eq!(other.tab(i).title, "8", "Q1: numbering carries on past the restored \"7\"");

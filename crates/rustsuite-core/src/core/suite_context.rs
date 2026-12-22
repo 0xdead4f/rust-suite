@@ -2,6 +2,7 @@ use super::{
     Alert, CopyOnWriteList, Debug, HttpClient, HttpMessage, HttpService, LogEntry, MessageStore, MessageStoreListener, NetworkConfig, PlatformAuth, ProxyProvider, Scope, Settings,
     StoredScope, ToolModule, TrafficLog, UpstreamProxyManager, WebSocketStore,
 };
+use crate::issues::Issues;
 use crate::ui::panic_text;
 use indexmap::IndexMap;
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
@@ -81,6 +82,7 @@ pub struct SuiteContext {
     // Bumped on every change worth saving, so the autosave can skip a write.
     changes: Arc<AtomicI64>,
     ws_store: Arc<WebSocketStore>,
+    issues: Arc<Issues>,
     scope: Arc<Scope>,
     settings: Arc<Settings>,
     upstream_proxies: Arc<UpstreamProxyManager>,
@@ -114,6 +116,7 @@ impl SuiteContext {
             let changes = Arc::new(AtomicI64::new(0));
             store.add_listener(Arc::new(Changes(Arc::clone(&changes))));
             let ws_store = Arc::new(WebSocketStore::new());
+            let issues = Arc::new(Issues::new(Arc::clone(&changes)));
             let scope = Arc::new(Scope::new());
             let settings = Arc::new(Settings::new());
             let upstream_proxies = Arc::new(UpstreamProxyManager::new(Arc::clone(&settings)));
@@ -140,6 +143,7 @@ impl SuiteContext {
                 store,
                 changes,
                 ws_store,
+                issues,
                 scope,
                 upstream_proxies,
                 drop_scope,
@@ -178,6 +182,11 @@ impl SuiteContext {
 
     pub fn ws_store(&self) -> &Arc<WebSocketStore> {
         &self.ws_store
+    }
+
+    /// The findings of the project.
+    pub fn issues(&self) -> &Arc<Issues> {
+        &self.issues
     }
 
     /// Write what is still queued and close the files. A project's history and frames share one, so

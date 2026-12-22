@@ -21,7 +21,7 @@ use rustsuite_ui::empty_state::{self, EmptyState};
 use rustsuite_ui::file_chooser::FileChooser;
 use rustsuite_ui::glyphs;
 use rustsuite_ui::library_dialog;
-use rustsuite_ui::message_editor::ai_rows;
+use rustsuite_ui::message_editor::exchange_rows;
 use rustsuite_ui::side_dock::{self, DockState, Item};
 use rustsuite_ui::tool::{Menu, Tab, ToolUi};
 use rustsuite_ui::tool_intro::{self, ToolIntro};
@@ -394,7 +394,7 @@ impl IntruderView {
         let me = cx.entity().downgrade();
         positions.update(cx, |p, _| {
             let (menu_me, ctx) = (me.clone(), self.core.ctx.clone());
-            p.set_menu(move |menu, _, _| ai_rows(menu, &ctx, &MessageActions::AI, hand_to_ai(menu_me.clone())));
+            p.set_menu(move |menu, _, _| exchange_rows(menu, &ctx, &MessageActions::EXCHANGE, hand_over(menu_me.clone())));
             let (me, start_source) = (me.clone(), start_source.clone());
             p.set_start_action(move |window, cx| {
                 let (me, start_source) = (me.clone(), start_source.clone());
@@ -886,7 +886,7 @@ impl Render for PayloadPane {
     }
 }
 
-fn hand_to_ai(view: WeakEntity<IntruderView>) -> impl Fn(&'static str, &mut App) {
+fn hand_over(view: WeakEntity<IntruderView>) -> impl Fn(&'static str, &mut App) {
     move |tool, cx| {
         let _ = view.update(cx, |v, cx| v.send_to(tool, cx));
     }
@@ -906,7 +906,7 @@ fn fill_menu(mut m: PopupMenu, view: &Entity<IntruderView>, window: &mut Window,
     };
     let suite = view.read(cx).core.ctx.clone();
     if has_tab {
-        m = ai_rows(m, &suite, &MessageActions::AI, hand_to_ai(view.downgrade()));
+        m = exchange_rows(m, &suite, &MessageActions::EXCHANGE, hand_over(view.downgrade()));
     }
     m = m.item(PopupMenuItem::new("Start attack").disabled(!has_tab).on_click(run(|v, window, cx| v.start_current(window, cx))));
     let (open_suite, settings) = (suite.clone(), suite.settings().clone());

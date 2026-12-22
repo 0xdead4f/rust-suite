@@ -72,10 +72,10 @@ fn row(label: SharedString, accel: Option<String>, marked: bool) -> PopupMenuIte
     .accessibility_label(name)
 }
 
-/// Adds the rows for `tools`, the agent under one name or both, as the first of a menu that has no model of its own.
-/// Nothing while there is no agent. `hand` gives what the menu is about to the tool named; the owner of the menu also
+/// Adds the rows for `tools`, some of [`MessageActions::EXCHANGE`], as the first of a menu that has no model of its own.
+/// Nothing for those there are not. `hand` gives what the menu is about to the tool named; the owner of the menu also
 /// runs it for the key of "Ask AI" ([`asks_ai`]).
-pub fn ai_rows(mut menu: PopupMenu, ctx: &SuiteContext, tools: &[&'static str], hand: impl Fn(&'static str, &mut App) + 'static) -> PopupMenu {
+pub fn exchange_rows(mut menu: PopupMenu, ctx: &SuiteContext, tools: &[&'static str], hand: impl Fn(&'static str, &mut App) + 'static) -> PopupMenu {
     let (sinks, hand) = (ctx.sink_names(), Rc::new(hand));
     let there: Vec<_> = tools.iter().copied().filter(|t| sinks.iter().any(|s| s == t)).collect();
     for tool in &there {

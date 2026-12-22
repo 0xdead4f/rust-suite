@@ -41,7 +41,7 @@ files `.rsuite`. Names of the Java original (`opensuite.*` classes, `src/opensui
 |---|---|---|
 | `crates/rustsuite-core` | ALL pure logic (no GPUI), one module per Java package: `core`, `proxy`, `target`, `intruder`, `repeater`, `ui` (pure helpers of the ui package: pretty printing, convert, hotkey tables, form state, recent projects…) | std + small crates |
 | `crates/rustsuite-ui` | the shared UI layer of Java's `rustsuite.ui` (theme, `Ui` helpers, icons/glyphs, MessageEditor, HexView, OptionsPage, Sections, ScopeEditor, tables/trees helpers, dialogs, the `ToolModule` trait) | core, gpui-kit |
-| `crates/tools/<tool>` (`rustsuite-<tool>`) | one crate per tool's UI: target, proxy, intruder, repeater, agent | core, ui, gpui-kit |
+| `crates/tools/<tool>` (`rustsuite-<tool>`) | one crate per tool's UI: target, proxy, intruder, repeater, agent, issue | core, ui, gpui-kit |
 | `crates/rustsuite` | the app: `main.rs`, SuiteFrame shell (title bar, menus, tool tabs, status bar), Settings dialog pages, project startup/save dialogs, wiring of every tool | everything |
 
 Java class → Rust location:

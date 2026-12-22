@@ -214,8 +214,12 @@ pub struct EditorMenuEnv {
     pub selection: String,
     /// The message of the response editor this request editor is paired with.
     pub related_response: Option<HttpMessage>,
+    /// What was sent there, which that response answers if one came: the request may have been edited since.
+    pub answered: Option<(HttpService, HttpMessage)>,
     /// The history entry on show.
     pub entry: Option<Arc<LogEntry>>,
+    /// The request on show is made up from a link to it.
+    pub link: bool,
 }
 
 /// What the UI does after an action ran.
@@ -299,7 +303,8 @@ impl MessageEditorModel {
         let mut any_send = false;
         if let Some(c) = ctx {
             let sinks = c.sink_names();
-            let mut ordered: Vec<String> = MessageActions::AI.into_iter().chain(["intruder", "repeater"]).filter(|t| sinks.iter().any(|s| s == t)).map(str::to_string).collect();
+            let mut ordered: Vec<String> =
+                MessageActions::EXCHANGE.into_iter().chain(["intruder", "repeater"]).filter(|t| sinks.iter().any(|s| s == t)).map(str::to_string).collect();
             for t in &sinks {
                 if !ordered.contains(t) {
                     ordered.push(t.clone());
@@ -308,7 +313,9 @@ impl MessageEditorModel {
             for t in ordered {
                 let takes = match t.as_str() {
                     MessageActions::AGENT => st.have_message,
-                    MessageActions::SCANNER => st.req.is_some() && svc.is_some_and(|s| !s.host().is_empty()),
+                    MessageActions::FINDINGS if env.link => false,
+                    MessageActions::FINDINGS if self.sent(env).is_some() => st.req.is_some(),
+                    MessageActions::SCANNER | MessageActions::FINDINGS => st.req.is_some() && svc.is_some_and(|s| !s.host().is_empty()),
                     _ => svc.is_some() && st.have_request,
                 };
                 if takes {
@@ -410,10 +417,18 @@ impl MessageEditorModel {
         menu
     }
 
+    /// What was sent last from an editor, which is not always the request it holds now, and what came back.
+    fn sent<'a>(&self, env: &'a EditorMenuEnv) -> Option<(&'a HttpService, &'a HttpMessage, Option<&'a HttpMessage>)> {
+        let (service, request) = env.answered.as_ref().filter(|_| self.editable)?;
+        Some((service, request, env.related_response.as_ref().filter(|r| !r.raw().is_empty())))
+    }
+
     /// Both halves of the exchange, then for "Ask AI" the selected text as a message of its own.
-    fn hand_to_ai(&self, tool: &str, ctx: &SuiteContext, env: &EditorMenuEnv) {
-        match &env.entry {
-            Some(e) if !self.editable => ctx.send_entry(tool, e),
+    fn hand_over(&self, tool: &str, ctx: &SuiteContext, env: &EditorMenuEnv) {
+        match (&env.entry, self.sent(env)) {
+            (Some(e), _) if !self.editable => ctx.send_entry(tool, e),
+            // Only what took place shows a finding.
+            (_, Some((service, request, response))) if tool == MessageActions::FINDINGS => ctx.send_to(tool, Some(service), Some(request), response, None),
             _ => {
                 let st = self.menu_state(env);
                 ctx.send_to(tool, self.service.as_ref(), st.req, st.resp, None);
@@ -431,8 +446,8 @@ impl MessageEditorModel {
         match action {
             EditorAction::SendTo(t) => {
                 let Some(ctx) = &self.ctx else { return O::Done };
-                if MessageActions::is_ai(t) {
-                    self.hand_to_ai(t, ctx, env);
+                if MessageActions::EXCHANGE.contains(&t.as_str()) {
+                    self.hand_over(t, ctx, env);
                     return O::Done;
                 }
                 let own = &self.message;

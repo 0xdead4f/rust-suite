@@ -312,21 +312,22 @@ impl RepeaterView {
     /// Brings the widgets in line with the model. A request editor is only ever set by its own tab: what
     /// the user types is the model's request.
     pub(crate) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let seen: Vec<(u64, Option<Seen>)> = {
+        let seen: Vec<(u64, HttpService, Option<Seen>)> = {
             let m = self.core.model();
             m.request_tabs()
                 .iter()
                 .map(|t| {
                     let shown = self.tabs.iter().find(|u| u.id == t.id()).map(|u| u.shown);
-                    (t.id(), (shown != Some(Seen::key(t))).then(|| Seen::of(t, shown.is_none())))
+                    (t.id(), t.service(), (shown != Some(Seen::key(t))).then(|| Seen::of(t, shown.is_none())))
                 })
                 .collect()
         };
         let mut old = std::mem::take(&mut self.tabs);
-        for (id, seen) in seen {
+        for (id, service, seen) in seen {
             match (old.iter().position(|u| u.id == id), seen) {
                 (Some(k), seen) => {
                     let mut tab = old.swap_remove(k);
+                    tab.req.update(cx, |e, _| e.set_service(service));
                     if let Some(s) = seen {
                         tab.show_response(&s, cx);
                     }

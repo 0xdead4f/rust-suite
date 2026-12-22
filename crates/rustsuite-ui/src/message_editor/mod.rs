@@ -9,7 +9,7 @@ mod render;
 mod search_bar;
 
 pub use actions::{ResponseStager, clip, open_request_in_browser, open_response_in_browser};
-pub use menu::{ai_rows, asks_ai, key_stroke_text, keyed_row, kit_action};
+pub use menu::{asks_ai, exchange_rows, key_stroke_text, keyed_row, kit_action};
 pub use search_bar::{SearchBar, SettingsMenu, SettingsPopup, search_bar};
 
 use std::ops::Range;
@@ -48,7 +48,6 @@ pub enum DockPanel {
 }
 
 type Trailing = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
-type RelatedResponse = Rc<dyn Fn(&App) -> Option<HttpMessage>>;
 type TargetSetter = Rc<dyn Fn(Option<HttpService>, &mut Window, &mut App)>;
 type NotesKeeper = Rc<dyn Fn(&str, &mut App)>;
 
@@ -69,6 +68,8 @@ pub struct MessageEditor {
     notes: Entity<EditorState>,
     /// The history entry on show and the notes of it that the Notes pane holds.
     entry: Option<(Arc<LogEntry>, Option<String>)>,
+    /// What is on show is only known from a link to it.
+    link: bool,
     /// The entry's notes changed since they were last written to the project.
     notes_unwritten: bool,
     /// Writes them once typing pauses.
@@ -112,7 +113,8 @@ pub struct MessageEditor {
     wrap_lines: bool,
     show_newlines: bool,
     title_trailing: Option<Trailing>,
-    related_response: Option<RelatedResponse>,
+    /// The editor beside this one that shows the response.
+    related_response: Option<WeakEntity<MessageEditor>>,
     paired: Option<WeakEntity<MessageEditor>>,
     change_listener: Option<Callback>,
     history_saver: Option<Callback>,
@@ -212,6 +214,7 @@ impl MessageEditor {
             search,
             notes,
             entry: None,
+            link: false,
             notes_unwritten: false,
             notes_pause: None,
             notes_keeper: None,
@@ -317,8 +320,13 @@ impl MessageEditor {
     }
 
     /// The response shown beside this request editor.
-    pub fn set_related_response(&mut self, f: impl Fn(&App) -> Option<HttpMessage> + 'static) {
-        self.related_response = Some(Rc::new(f));
+    pub fn set_related_response(&mut self, editor: WeakEntity<MessageEditor>) {
+        self.related_response = Some(editor);
+    }
+
+    /// Where the message goes now.
+    pub fn set_service(&mut self, svc: HttpService) {
+        self.model.set_service(svc);
     }
 
     /// `related` is the request that `m` answers.
@@ -326,6 +334,7 @@ impl MessageEditor {
         self.model.set_message(svc, m, related);
         self.write_notes();
         self.entry = None;
+        self.link = false;
         self.owe_scroll_to_match();
         self.refresh(cx);
     }
@@ -351,10 +360,11 @@ impl MessageEditor {
     }
 
     fn set_entry(&mut self, e: &Arc<LogEntry>) {
+        self.link = e.tool() == "link";
         if self.entry.as_ref().is_none_or(|(shown, _)| !Arc::ptr_eq(shown, e)) {
             self.write_notes();
             // A link the Target tool only found is not in the history: its notes would go nowhere.
-            self.entry = (e.tool() != "link").then(|| (e.clone(), None));
+            self.entry = (!self.link).then(|| (e.clone(), None));
         }
     }
 
@@ -528,10 +538,14 @@ impl MessageEditor {
     }
 
     fn menu_env(&self, cx: &App) -> EditorMenuEnv {
+        let beside = self.related_response.as_ref().and_then(WeakEntity::upgrade);
+        let response = beside.as_ref().map(|e| &e.read(cx).model);
         EditorMenuEnv {
             selection: self.selected_text(cx),
-            related_response: self.related_response.as_ref().and_then(|f| f(cx)),
+            related_response: response.map(|m| m.message().clone()),
+            answered: response.and_then(|m| m.service().cloned().zip(m.related_request().cloned())),
             entry: self.entry.as_ref().map(|(e, _)| e.clone()),
+            link: self.link,
         }
     }
 

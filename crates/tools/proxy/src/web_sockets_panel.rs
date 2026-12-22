@@ -17,7 +17,7 @@ use rustsuite_core::proxy::{WebSocketConnection, WsDecision, WsInterceptor};
 use rustsuite_core::ui::{ListSelection, MessageActions, RowSorter};
 use rustsuite_ui::RowSelection;
 use rustsuite_ui::bridge::{self, Poster};
-use rustsuite_ui::message_editor::{ai_rows, asks_ai};
+use rustsuite_ui::message_editor::{asks_ai, exchange_rows};
 use rustsuite_ui::theme::flat_tabbed_pane::{FlatTab, FlatTabs};
 use rustsuite_ui::theme::{flat_table, palette};
 use rustsuite_ui::ui::{self, ComboItem, ComboState, UiFont as _};
@@ -385,7 +385,7 @@ impl WebSocketsPanel {
     fn ask_ai(&self, cx: &App) {
         let d = self.table.read(cx).delegate();
         let frames: Vec<_> = d.selection.rows().into_iter().filter_map(|r| d.frame_at(r)).collect();
-        MessageActions::ask_about(&self.ctx, &frames, |f| {
+        MessageActions::send_each(&self.ctx, MessageActions::AGENT, &frames, |f| {
             let caption = format!("WebSocket frame {} {}", if f.direction == WsDirection::C2S { "to" } else { "from" }, f.host);
             let text = HttpMessage::new(f.text().into_bytes());
             self.ctx.send_to(MessageActions::AGENT, None, None, Some(&text), Some(&caption));
@@ -552,7 +552,7 @@ impl WebSocketsPanel {
                     return menu;
                 }
                 let me = me.clone();
-                ai_rows(menu, &ctx, &[MessageActions::AGENT], move |_, cx| {
+                exchange_rows(menu, &ctx, &[MessageActions::AGENT], move |_, cx| {
                     let _ = me.update(cx, |this, cx| this.ask_ai(cx));
                 })
             });

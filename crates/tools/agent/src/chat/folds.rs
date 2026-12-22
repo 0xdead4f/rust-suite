@@ -15,10 +15,11 @@ use rustsuite_core::agent::mcp_client::written_out;
 use rustsuite_core::agent::scan::{FINDING, Finding};
 use rustsuite_core::agent::subagents;
 use rustsuite_ui::glyphs;
+use rustsuite_ui::markdown::markdown;
 use rustsuite_ui::theme::{RADIUS, palette};
-use rustsuite_ui::ui::{self, UiFont as _};
+use rustsuite_ui::ui::{self, UiFont as _, pill};
 
-use super::conversation::{BOX, MAX_TELLING, Row, arguments, boxed, first_line, markdown, scrolling, telling};
+use super::conversation::{BOX, MAX_TELLING, Row, arguments, boxed, first_line, scrolling, telling};
 use super::{Chat, findings};
 
 /// No fold takes longer to open.
@@ -94,11 +95,6 @@ pub(super) fn doing(id: impl Into<ElementId>, text: impl Into<SharedString>) -> 
 
 pub(super) fn busy() -> impl IntoElement {
     div().flex_none().child(Spinner::new().xsmall().color(palette().muted))
-}
-
-/// A word set apart from the text around it.
-pub(super) fn pill(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div().flex_none().px(px(6.)).rounded(px(RADIUS)).border_1().border_color(color.opacity(0.5)).text_color(color).child(ui::text(text))
 }
 
 /// A row with a border of its own.

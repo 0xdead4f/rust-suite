@@ -198,6 +198,16 @@ fn ask_ai_comes_first_and_takes_every_chosen_entry_up_to_what_a_model_can_read()
     let lines: Vec<_> = std::mem::take(&mut *sent.lock().unwrap()).into_iter().map(|s| s.1.unwrap()).collect();
     assert_eq!(lines, ["GET /0 HTTP/1.1", "GET /1 HTTP/1.1"]);
     assert!(ctx.alerts().is_empty());
+
+    // A finding may be about more than a model can read.
+    ctx.register_sink(MessageActions::FINDINGS, Arc::new(Sink { tool: MessageActions::FINDINGS, sent: sent.clone() }));
+    let menu = Menu::entries(&ctx, &sel, true, true);
+    assert_eq!(texts(&menu)[2..6], ["Ask AI [Ctrl+Shift+A]", "AI scan", "Add to finding", "-"]);
+    let E::Item(item) = &menu[4] else { panic!("not an item") };
+    assert_eq!(item.action, A::SendTo { tool: MessageActions::FINDINGS.into() });
+    MessageActions::send_entries(&ctx, MessageActions::FINDINGS, &sel);
+    assert_eq!(std::mem::take(&mut *sent.lock().unwrap()).len(), sel.len());
+    assert!(ctx.alerts().is_empty());
     MessageActions::send_entries(&ctx, "agent", &sel);
     assert_eq!(sent.lock().unwrap().len(), MessageActions::MAX_ASKED);
     assert_eq!(ctx.alerts()[0].message, "Only the first 50 of 52 messages were taken");

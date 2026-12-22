@@ -17,6 +17,7 @@
   <a href="#build-and-run">Build and run</a> ·
   <a href="#capture-your-first-request">First request</a> ·
   <a href="#ai-agent">AI Agent</a> ·
+  <a href="#issue">Issue</a> ·
   <a href="#use-it-from-claude-code">MCP server</a> ·
   <a href="#keys">Keys</a> ·
   <a href="#your-data">Your data</a> ·
@@ -39,6 +40,7 @@ test, records every request, and lets you change, repeat and automate them.
 | **Repeater** | Edit a request, send it again, and step through the tab's history. |
 | **Intruder** | Automate a request with Sniper, Battering ram, Pitchfork and Cluster bomb attacks. Twelve payload generators, processing rules, grep columns and resource pools. |
 | **Target** | See the site map built from your traffic, and set the scope the other tools follow. |
+| **Issue** | Keep the findings of the project, yours and the agent's, with the requests that show them. |
 | **AI Agent** | Ask a model of your choice about any request, or let it work in the tools above with your permission. |
 | **MCP server** | Give the agent's tools to Claude Code and other MCP clients. |
 
@@ -114,8 +116,8 @@ is folded into one line, which opens to every step.
 - **Scan in the background.** Right-click one or more requests and choose **AI scan**. A passive scan only reads what was
   recorded; an active one also sends test requests to the hosts you chose. The scan has a chat of its own and tells you
   when it is done.
-- **Get findings with proof.** What a scan can show to be wrong is under **Findings**, with the requests that show it,
-  and can be saved as Markdown. Deleting a chat deletes its findings.
+- **Get findings with proof.** What a scan can show to be wrong is listed in the **Issue** tab, with the requests that
+  show it.
 - **Split large tasks.** The agent hands parts to subagents, which work side by side and report back. Four are built in:
   `general`, `scout`, `tester` and `verifier`.
 - **See what it did.** **Trace**, over each chat, adds up its tokens, cost and time, and lists the tools it used, the
@@ -170,6 +172,17 @@ RustSuite is an MCP server too, so Claude Code and other MCP clients can read it
 The server listens on this computer only and needs the token. A client gets the tools set to **Allow**, and those that
 send requests unless they are off. RustSuite does not ask before it sends one for a client, so let your client ask.
 
+## Issue
+
+The **Issue** tab lists the findings of the project: what the agent reports, and what you write down yourself.
+
+- **Add one from a request.** Right-click requests anywhere and choose **Add to finding**, for a new finding or one you
+  have. **New finding...** in the tab lets you choose the requests from the history.
+- **Decide what it is.** Mark a finding as confirmed or as a false positive, and set its severity and confidence. The
+  agent only adds requests to a finding you have changed, and does not report a false positive again.
+- **Write it up.** Correct the description and the fix, both in Markdown, and add notes of your own.
+- **Hand it on.** Copy one finding, or save all that are listed, as Markdown.
+
 ## Keys
 
 | Key | Action |
@@ -204,7 +217,7 @@ These environment variables change one start without changing your settings:
 | Where | What it holds |
 |---|---|
 | `~/.rustsuite` | Settings, the CA certificate with its private key, the agent's keys, MCP servers, skills and subagents, themes and the browser |
-| A `.rsuite` project file | All traffic of the project, passwords included, and its chats with the agent, their findings and what the agent did |
+| A `.rsuite` project file | All traffic of the project, passwords included, its findings, its chats with the agent and what the agent did |
 
 Keep both private.
 

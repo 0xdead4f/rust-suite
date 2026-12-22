@@ -154,7 +154,9 @@ pub struct Chat {
     pub errand: Option<Errand>,
     /// Whether it began as a background scan.
     pub scan: bool,
-    pub findings: Vec<Finding>,
+    /// What an earlier release kept here, on the way to the [issues](crate::issues) of the project.
+    #[serde(skip_serializing)]
+    findings: Vec<Finding>,
     /// When it last changed, in milliseconds since 1970.
     pub updated: i64,
     /// What answers, as `provider/model`.
@@ -350,7 +352,7 @@ pub struct Summary {
     pub scan: bool,
     /// Whether its last question was the scan itself, and not one put to it later.
     pub scanning: bool,
-    /// How many findings it has, and the worst of them.
+    /// How many findings it has reported, and the worst of them, without the false positives.
     pub findings: usize,
     pub worst: Option<Severity>,
     /// Why the last question has no answer.
@@ -417,10 +419,12 @@ impl Chats {
 
     /// The latest first, without those of subagents.
     pub fn list(&self) -> Vec<Summary> {
+        let ctx = self.ctx.upgrade();
+        let found = |id: &str| ctx.as_ref().map_or((0, None), |ctx| ctx.issues().of_chat(id));
         let chats = self.chats.lock();
         let helpers: Vec<&Chat> = chats.iter().filter(|c| c.errand.is_some() && c.stop.is_some()).collect();
         let of = |c: &Chat| helpers.iter().copied().filter(|h| h.errand.as_ref().is_some_and(|errand| errand.of == c.id)).collect::<Vec<_>>();
-        let summary = |c: &Chat, helpers: &[&Chat]| Summary {
+        let summary = |c: &Chat, helpers: &[&Chat], (findings, worst)| Summary {
             id: c.id.clone(),
             title: c.title.clone(),
             updated: c.updated,
@@ -431,11 +435,11 @@ impl Chats {
             bypass: c.bypass,
             scan: c.scan,
             scanning: c.running.is_some(),
-            findings: c.findings.len(),
-            worst: c.findings.iter().map(|f| f.severity).min(),
+            findings,
+            worst,
             error: c.error.clone(),
         };
-        let mut all: Vec<_> = chats.iter().filter(|c| c.errand.is_none()).map(|c| summary(c, &of(c))).collect();
+        let mut all: Vec<_> = chats.iter().filter(|c| c.errand.is_none()).map(|c| summary(c, &of(c), found(&c.id))).collect();
         all.sort_by_key(|c| std::cmp::Reverse(c.updated));
         all
     }
@@ -478,17 +482,6 @@ impl Chats {
         // The one that has waited longest.
         let asker = chats.iter().filter(asks).min_by_key(|c| c.question.as_ref().map(|q| q.asked))?;
         Some((asker.id.clone(), asker.errand.as_ref().map(|_| asker.title.clone()), asker.question.clone()?))
-    }
-
-    /// All findings of the project, the worst first, each with the id of its chat.
-    pub fn findings(&self) -> Vec<(String, Finding)> {
-        let mut all: Vec<_> = self.chats.lock().iter().flat_map(|c| c.findings.iter().map(|f| (c.id.clone(), f.clone()))).collect();
-        all.sort_by_key(|(_, f)| f.severity);
-        all
-    }
-
-    pub fn forget_finding(&self, id: &str, finding: &str) {
-        self.edit(id, |c| c.findings.retain(|f| f.id != finding));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -786,6 +779,9 @@ impl Chats {
         for chat in &mut chats {
             chat.errand = chat.errand.take().filter(|errand| ids.contains(&errand.of));
         }
+        if let Some(ctx) = self.ctx.upgrade() {
+            chats.iter_mut().for_each(|c| ctx.issues().adopt(&c.id, std::mem::take(&mut c.findings)));
+        }
         *self.chats.lock() = chats;
         *self.unread.lock() = unread;
         self.next_bypass.store(false, Ordering::Relaxed);
@@ -990,30 +986,11 @@ impl Guest<'_> {
         }
     }
 
-    /// Keep a finding in the chat the user sees, in place of one of the same address or requests that has less to show for
-    /// it; false when the project has it as good already.
-    pub(super) fn report(&self, finding: Finding) -> bool {
-        let mut changed = vec![self.root.to_string()];
-        {
-            let mut chats = self.chats.chats.lock();
-            let as_good = |f: &Finding| f.is_also(&finding) && (f.confidence, f.severity) <= (finding.confidence, finding.severity);
-            let Some(here) = chats.iter().position(|c| c.id == self.root && self.at_work(c)) else { return false };
-            if chats.iter().flat_map(|c| &c.findings).any(as_good) {
-                return false;
-            }
-            for c in chats.iter_mut() {
-                let before = c.findings.len();
-                // With another query it may be another page: that one stays.
-                c.findings.retain(|f| !(f.is_also(&finding) && (f.url == finding.url || f.requests.iter().any(|n| finding.requests.contains(n)))));
-                if c.findings.len() < before {
-                    changed.push(c.id.clone());
-                }
-            }
-            chats[here].findings.push(Finding { id: new_id(), ..finding });
+    /// Put a finding on the list of the project, as one of the chat the user sees; says what became of it.
+    pub(super) fn report(&self, ctx: &SuiteContext, finding: Finding) -> Result<&'static str, &'static str> {
+        if self.chats.with(self.root, |c| self.at_work(c)) != Some(true) {
+            return Err(turn::STOPPED);
         }
-        for id in &changed {
-            self.chats.changed(id);
-        }
-        true
+        ctx.issues().report(self.root, finding)
     }
 }

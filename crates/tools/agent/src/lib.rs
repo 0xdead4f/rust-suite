@@ -3,8 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::component::input::{IndentInline, OutdentInline};
-use gpui_kit::{App, AppContext as _, InteractiveElement, Window};
+use gpui_kit::{App, AppContext as _, Window};
 use rustsuite_core::agent::chats::Chats;
 use rustsuite_core::agent::mcp::{DEFAULT_PORT, McpServer};
 use rustsuite_core::agent::{config, mcp_client, mcp_token};
@@ -25,19 +24,6 @@ const MCP_PORT: &str = "mcp.port";
 
 pub fn tool(ctx: &Arc<SuiteContext>) -> Box<dyn ToolUi> {
     Box::new(AgentUi(Agent::new(ctx)))
-}
-
-/// In the text area in `around`, Tab goes on to the next control, as in any other field of the suite.
-fn tab_leaves<E: InteractiveElement>(around: E) -> E {
-    around
-        .capture_action(|_: &IndentInline, window, cx| {
-            cx.stop_propagation();
-            window.focus_next(cx);
-        })
-        .capture_action(|_: &OutdentInline, window, cx| {
-            cx.stop_propagation();
-            window.focus_prev(cx);
-        })
 }
 
 struct Agent {

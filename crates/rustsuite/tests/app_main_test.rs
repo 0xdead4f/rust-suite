@@ -44,7 +44,7 @@ fn the_tools_take_bootstraps_order() {
     let ctx = session();
     let registered = bootstrap::register_tools(&ctx);
     let names: Vec<String> = registered.tools.iter().map(|t| t.module().name()).collect();
-    assert_eq!(names, ["agent", "target", "proxy", "intruder", "repeater"]);
+    assert_eq!(names, ["agent", "target", "proxy", "intruder", "repeater", "issue"]);
     assert!((registered.proxy_server)().is_none(), "no proxy server before the proxy tool starts");
 }
 

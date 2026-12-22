@@ -116,7 +116,7 @@ impl StateIO {
         ctx.alert("suite", &format!("imported {items} items and {frames} WebSocket frames from {}", file_name(file)));
         format!(
             "{items} history items and {frames} WebSocket frames were added to this project.\n\n\
-             The scope, settings, tool tabs and AI Agent chats of the file were not taken over. To open it as it is, use RustSuite > Restore state."
+             The scope, settings, tool tabs, findings and AI Agent chats of the file were not taken over. To open it as it is, use RustSuite > Restore state."
         )
     }
 
@@ -521,7 +521,7 @@ impl StateIO {
         if let Some(block) = &snapshot
             && let Err(e) = Self::apply_session_state(ctx, block)
         {
-            ctx.alert("suite", &format!("The scope, settings, tool tabs and AI Agent chats saved in {} could not be read: {e}", file_name(file)));
+            ctx.alert("suite", &format!("The scope, settings, tool tabs, findings and AI Agent chats saved in {} could not be read: {e}", file_name(file)));
         }
         ctx.scope_changed();
         ctx.site_map_reloaded(&entries);

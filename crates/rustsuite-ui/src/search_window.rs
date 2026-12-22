@@ -12,7 +12,7 @@ use gpui_kit::*;
 use rustsuite_core::core::{HttpMessage, LogEntry, SuiteContext};
 use rustsuite_core::ui::{MessageActions, MessageEditorModel, SearchOptions, SearchWindow as Search, sentence};
 
-use crate::message_editor::{MessageEditor, ai_rows, asks_ai};
+use crate::message_editor::{MessageEditor, asks_ai, exchange_rows};
 use crate::theme::{flat_table, palette};
 use crate::ui::{self, DialogKind, UiFont as _};
 use crate::{sections, windows};
@@ -287,7 +287,7 @@ impl Render for SearchWindow {
                     return menu;
                 }
                 let me = me.clone();
-                ai_rows(menu, &ctx, &MessageActions::AI, move |tool, cx| {
+                exchange_rows(menu, &ctx, &MessageActions::EXCHANGE, move |tool, cx| {
                     let _ = me.update(cx, |this, cx| this.hand_to(tool, cx));
                 })
             });

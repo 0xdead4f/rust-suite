@@ -14,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rustsuite_core::core::SuiteContext;
 use rustsuite_core::intruder::IntruderTool;
+use rustsuite_core::issues::Issues;
 use rustsuite_core::repeater::RepeaterTool;
 use rustsuite_core::ui::{AutoBackup, ExitPrompt, Main, MessageActions, ProjectSizeDialog, RecentProjects, SaveOptions, StateIO, file_name};
 use rustsuite_ui::file_chooser::FileChooser;
@@ -209,6 +210,7 @@ fn shown_tool(name: &str) -> &str {
         MessageActions::AGENT => "AI Agent, with its chats",
         RepeaterTool::NAME => "repeater, with its tabs",
         IntruderTool::NAME => "intruder, with its tabs",
+        Issues::TOOL => "issue, with its findings",
         name => name,
     }
 }

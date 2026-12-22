@@ -16,7 +16,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMen
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rustsuite_core::core::{HttpMessage, HttpService, SuiteContext};
+use rustsuite_core::core::{HttpMessage, HttpService, LogEntry, SuiteContext};
 use rustsuite_core::intruder::{
     AttackFile, AttackFilter, AttackType, AttackWindow, CellValue, ColumnClass, EXTENSION, IntruderSettings, IntruderTool as Tool, Result as AttackResult, ResultsWindow as Model,
 };
@@ -26,7 +26,7 @@ use rustsuite_ui::client_frame;
 use rustsuite_ui::empty_state;
 use rustsuite_ui::file_chooser::FileChooser;
 use rustsuite_ui::glyphs::{self, Cap, Glyph, IconButton, Join};
-use rustsuite_ui::message_editor::{MessageEditor, ai_rows, asks_ai};
+use rustsuite_ui::message_editor::{MessageEditor, asks_ai, exchange_rows};
 use rustsuite_ui::message_pair::MessagePair;
 use rustsuite_ui::notice_dialog::{Kind, NoticeDialog};
 use rustsuite_ui::resource_pool_panel::ResourcePoolPanel;
@@ -792,7 +792,10 @@ impl ResultsWindow {
         let Some(suite) = &self.suite else { return };
         let d = self.table.read(cx).delegate();
         let results: Vec<&AttackResult> = chosen.iter().filter_map(|&m| d.rows.get(m)).collect();
-        MessageActions::ask_about(suite, &results, |r| suite.send_to(tool, r.svc.as_ref(), r.request.as_ref(), r.response.as_ref(), None));
+        MessageActions::send_each(suite, tool, &results, |r| match logged(suite, r).filter(|_| tool == MessageActions::FINDINGS) {
+            Some(e) => suite.send_entry(tool, &e),
+            None => suite.send_to(tool, r.svc.as_ref(), r.request.as_ref(), r.response.as_ref(), None),
+        });
     }
 
     fn ask_filter(&mut self, capture: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1275,10 +1278,23 @@ fn column_menu(me: WeakEntity<ResultsWindow>) -> impl Fn(PopupMenu, &mut Window,
     }
 }
 
+/// The history's entry of a result whose response the attack did not keep: the newest with its request.
+fn logged(suite: &SuiteContext, r: &AttackResult) -> Option<Arc<LogEntry>> {
+    let (svc, request) = r.svc.as_ref().zip(r.request.as_ref()).filter(|_| r.response.is_none() && r.error.is_none())?;
+    let all = suite.store().all();
+    all.iter().rev().find(|e| e.tool() == "intruder" && e.service() == svc && e.request().as_deref() == Some(request)).cloned()
+}
+
 fn row_menu(mut menu: PopupMenu, me: WeakEntity<ResultsWindow>, chosen: Rc<Vec<usize>>, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     if let Some(suite) = me.upgrade().and_then(|v| v.read(cx).suite.clone()) {
         let (me, chosen) = (me.clone(), chosen.clone());
-        menu = ai_rows(menu, &suite, &MessageActions::AI, move |tool, cx| {
+        // The attack may have kept no requests, and without one there is nothing to show a finding.
+        let some = me.upgrade().is_some_and(|v| {
+            let d = v.read(cx).table.read(cx).delegate();
+            chosen.iter().any(|&m| d.rows.get(m).is_some_and(|r| r.request.is_some()))
+        });
+        let tools: &[&'static str] = if some { &MessageActions::EXCHANGE } else { &MessageActions::AI };
+        menu = exchange_rows(menu, &suite, tools, move |tool, cx| {
             let _ = me.update(cx, |v, cx| v.hand_to(tool, &chosen, cx));
         });
     }

@@ -49,8 +49,8 @@ pub(crate) struct Seen {
     opened_empty: bool,
     notes: String,
     response: HttpMessage,
-    /// The target and request the response answers.
-    answered: (HttpService, HttpMessage),
+    /// The target and request the response answers, once one was sent.
+    answered: Option<(HttpService, HttpMessage)>,
     key: (usize, isize),
 }
 
@@ -61,10 +61,6 @@ impl Seen {
     }
 
     pub(crate) fn of(t: &RepeaterTab, fresh: bool) -> Self {
-        let answered = match usize::try_from(t.history_pos()).ok().and_then(|i| t.history().get(i)) {
-            Some(s) => (s.svc.clone(), HttpMessage::new(s.request.clone())),
-            None => (t.service(), HttpMessage::new(t.request.clone())),
-        };
         Seen {
             id: t.id(),
             svc: t.service(),
@@ -72,7 +68,7 @@ impl Seen {
             opened_empty: t.opened_empty(),
             notes: t.notes.clone(),
             response: t.response().clone(),
-            answered,
+            answered: t.answered(),
             key: Self::key(t),
         }
     }
@@ -147,10 +143,10 @@ impl TabUi {
             pair
         });
         resp.update(cx, |e, cx| e.set_hide_when_empty(true, cx));
-        let tab = TabUi { id, req, resp, pair, shown: s.key };
+        let mut tab = TabUi { id, req, resp, pair, shown: s.key };
         tab.show_notes(core, &s.notes, window, cx);
-        if !s.response.raw().is_empty() {
-            tab.resp.update(cx, |e, cx| e.set_message(Some(s.answered.0.clone()), Some(s.response.clone()), Some(s.answered.1.clone()), cx));
+        if s.answered.is_some() {
+            tab.show_response(s, cx);
         }
         tab
     }
@@ -165,7 +161,8 @@ impl TabUi {
 
     pub(crate) fn show_response(&mut self, s: &Seen, cx: &mut Context<RepeaterView>) {
         self.shown = s.key;
-        self.resp.update(cx, |e, cx| e.set_message(Some(s.answered.0.clone()), Some(s.response.clone()), Some(s.answered.1.clone()), cx));
+        let (svc, sent) = s.answered.clone().unzip();
+        self.resp.update(cx, |e, cx| e.set_message(Some(svc.unwrap_or_else(|| s.svc.clone())), Some(s.response.clone()), sent, cx));
     }
 
     pub(crate) fn render(&self, b: Bars, core: &Arc<Repeater>, cx: &Context<RepeaterView>) -> Div {
@@ -457,6 +454,7 @@ impl RepeaterView {
             let _ = view.update(cx, |v, cx| {
                 if let Some(d) = &given {
                     v.core.with_tab(id, |t| t.apply_target(d));
+                    v.sync(window, cx);
                 }
                 if let Some(f) = then {
                     f(v, window, cx);

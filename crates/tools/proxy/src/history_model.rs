@@ -1,12 +1,13 @@
 //! The HTTP history table over a [`HistoryModel`].
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 use rustsuite_core::core::{LogEntry, SuiteContext};
 use rustsuite_core::proxy::{HISTORY_COLUMNS, HistoryCell, HistoryChange, HistoryModel};
-use rustsuite_core::ui::{ListSelection, RowSorter};
+use rustsuite_core::ui::{ListSelection, RowSorter, TableSearch};
 use rustsuite_ui::RowSelection;
 use rustsuite_ui::bridge;
 use rustsuite_ui::table_layout_menu::{HasTableLayout, TableLayout};
@@ -75,8 +76,22 @@ impl HistoryRows {
         }
     }
 
+    /// The rows shown, in the order of the sorter.
     fn resort(&mut self) {
-        self.show(self.sorted());
+        let shown: HashSet<usize> = self.view.iter().copied().collect();
+        self.show(self.sorted().into_iter().filter(|m| shown.contains(m)).collect());
+    }
+
+    /// Show the rows that have `text`, and those selected.
+    fn search(&mut self, text: &str) {
+        let query = TableSearch::filter_of(text);
+        let selected: HashSet<usize> = self.selection.rows().into_iter().filter_map(|r| self.view.get(r).copied()).collect();
+        let has = |m: usize, q: &str| {
+            let e = i32::try_from(m).ok().and_then(|m| self.model.at(m));
+            e.is_some_and(|e| TableSearch::keeps(&[format!("#{} {} {}", e.number(), e.method(), e.url()), e.status().to_string()], q))
+        };
+        let view = self.sorted().into_iter().filter(|m| selected.contains(m) || query.as_deref().is_none_or(|q| has(*m, q))).collect();
+        self.show(view);
     }
 
     fn show(&mut self, view: Vec<usize>) {
@@ -189,14 +204,28 @@ impl HistoryTable {
 
     /// The table of these entries alone, with the newest selected. Its menu has nothing to delete them with.
     pub fn listing(ctx: &Arc<SuiteContext>, entries: &[Arc<LogEntry>], window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model = Arc::new(HistoryModel::new(None));
-        model.reload(entries);
-        let listing = Self::full(&model, HistoryContextMenu::with_resolver(ctx), window, cx);
+        let listing = Self::choice(ctx, entries, window, cx);
         listing.table.update(cx, |t, cx| {
             t.delegate_mut().select_row(0);
             cx.notify();
         });
         listing
+    }
+
+    /// `entries`, to [choose](Self::selected) from: none is chosen yet.
+    pub fn choice(ctx: &Arc<SuiteContext>, entries: &[Arc<LogEntry>], window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let model = Arc::new(HistoryModel::new(None));
+        model.reload(entries);
+        Self::full(&model, HistoryContextMenu::with_resolver(ctx), window, cx)
+    }
+
+    /// Leave the rows that have `text` in their number, method, address or status, the case of ASCII letters ignored. Those chosen
+    /// stay too.
+    pub fn search(&self, text: &str, cx: &mut App) {
+        self.table.update(cx, |t, cx| {
+            t.delegate_mut().search(text);
+            cx.notify();
+        });
     }
 
     fn full(model: &Arc<HistoryModel>, menu: HistoryContextMenu, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -302,7 +331,8 @@ impl Render for HistoryTable {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette();
         let table = flat_table::wide(&self.table, cx);
-        let root = div().id("history-table").size_full().track_focus(&self.focus).on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)));
+        let root =
+            div().id("history-table").key_context("SuiteRows").size_full().track_focus(&self.focus).on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)));
         match &self.menu {
             Some(menu) => menu.install(root.border_t_1().border_color(p.border).bg(p.content).child(table), &self.table, |d, row| d.entry_at(row)).into_any_element(),
             None => root.child(ui::table_box(table)).into_any_element(),

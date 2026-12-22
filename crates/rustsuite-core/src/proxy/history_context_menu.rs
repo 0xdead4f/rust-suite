@@ -94,7 +94,7 @@ impl HistoryContextMenu {
 
         let sinks = ctx.sink_names();
         let mut m = vec![Heading(truncate(&first.url(), 60)), Separator];
-        for tool in MessageActions::AI.into_iter().filter(|t| sinks.iter().any(|s| s == t)) {
+        for tool in MessageActions::EXCHANGE.into_iter().filter(|t| sinks.iter().any(|s| s == t)) {
             m.push(item(&MessageActions::send_label(tool), None, A::SendTo { tool: tool.into() }));
         }
         if m.len() > 2 {
@@ -110,7 +110,7 @@ impl HistoryContextMenu {
         let mut ordered: Vec<String> = REFERENCE_SENDS.iter().filter(|t| sinks.iter().any(|s| s == *t)).map(|t| t.to_string()).collect();
         let reference = ordered.len();
         for t in &sinks {
-            if !MessageActions::is_ai(t) && !ordered.contains(t) {
+            if !MessageActions::EXCHANGE.contains(&t.as_str()) && !ordered.contains(t) {
                 ordered.push(t.clone());
             }
         }

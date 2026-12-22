@@ -15,6 +15,7 @@ pub mod hex_view;
 pub mod layout_icons;
 pub mod library_dialog;
 pub mod line_gutter;
+pub mod markdown;
 pub mod message_editor;
 pub mod message_pair;
 pub mod notice_dialog;

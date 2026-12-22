@@ -812,9 +812,21 @@ impl TargetTool {
         if chosen.len() > 1 { self.many_menu(&chosen) } else { self.node_menu(clicked) }
     }
 
-    /// `None` asks for the proxy history's menu.
-    pub fn contents_menu(&self, le: &Arc<LogEntry>) -> Option<Vec<TargetMenuItem>> {
-        self.node_of(le).map(|k| self.node_menu(k))
+    /// The menu of the row `le`, with these `selected`. `None` asks for the proxy history's menu.
+    pub fn contents_menu(&self, le: &Arc<LogEntry>, selected: &[Arc<LogEntry>]) -> Option<Vec<TargetMenuItem>> {
+        let mut menu = self.node_menu(self.node_of(le)?);
+        let m = self.model.lock();
+        // The menu is about all there is at that place, but a finding is shown by the rows chosen alone.
+        for one in &mut menu {
+            if let TargetMenuItem::Item { enabled, action: TargetAction::SendTo(tool, about), .. } = one
+                && tool == MessageActions::FINDINGS
+            {
+                *about = selected.iter().filter(|e| !m.site_map.is_linked(e) && e.has_request()).cloned().collect();
+                *enabled = !about.is_empty();
+            }
+        }
+        drop(m);
+        Some(menu)
     }
 
     pub fn many_menu(&self, keys: &[NodeKey]) -> Vec<TargetMenuItem> {
@@ -826,7 +838,7 @@ impl TargetTool {
         let ents: Vec<Arc<LogEntry>> = keys.iter().flat_map(|&k| m.site_map.entries(k)).filter(|e| seen.insert(Arc::as_ptr(e))).cloned().collect();
         let requested: Vec<Arc<LogEntry>> = ents.iter().filter(|e| !m.site_map.is_linked(e) && e.has_request()).cloned().collect();
         let some = !requested.is_empty();
-        v.extend(ask_ai(&ctx, &requested, &requested));
+        v.extend(exchange_rows(&ctx, &requested, &requested));
         v.push(item("Add to scope", true, TargetAction::AddToScope(places.clone())));
         v.push(item("Remove from scope", true, TargetAction::RemoveFromScope(places)));
         v.push(TargetMenuItem::Separator);
@@ -854,7 +866,7 @@ impl TargetTool {
         let requested: Vec<Arc<LogEntry>> = ents.iter().filter(|e| !m.site_map.is_linked(e) && e.has_request()).cloned().collect();
         let le = node.entry.clone();
         let single = le.is_some() && node.children.is_empty();
-        v.extend(ask_ai(&ctx, if single { le.as_slice() } else { &requested }, &requested));
+        v.extend(exchange_rows(&ctx, if single { le.as_slice() } else { &requested }, &requested));
         // One item that reads as the opposite of the node's state.
         let here: Vec<TargetPlace> = place(&m.site_map, key).into_iter().collect();
         let in_scope = svc.as_ref().is_some_and(|s| ctx.scope().is_in_scope(s, Some(if node.is_host { "/" } else { node.path.as_str() })));
@@ -866,7 +878,7 @@ impl TargetTool {
         v.push(TargetMenuItem::Separator);
         let sinks = ctx.sink_names();
         if let (true, Some(le)) = (single, &le) {
-            for tool in sinks.iter().filter(|t| !MessageActions::is_ai(t)) {
+            for tool in sinks.iter().filter(|t| !MessageActions::EXCHANGE.contains(&t.as_str())) {
                 v.push(item(&MessageActions::send_label(tool), true, TargetAction::SendTo(tool.clone(), vec![le.clone()])));
             }
             if le.response().is_some() {
@@ -1079,14 +1091,19 @@ fn item(label: &str, enabled: bool, action: TargetAction) -> TargetMenuItem {
     TargetMenuItem::Item { label: sentence(label), enabled, action }
 }
 
-/// The first rows of a menu, about `entries`, when there is an agent to ask. Only what was `requested` can be scanned.
-fn ask_ai(ctx: &SuiteContext, entries: &[Arc<LogEntry>], requested: &[Arc<LogEntry>]) -> Vec<TargetMenuItem> {
+/// The first rows of a menu, for the tools that take whole exchanges: about `entries` for the agent, for a finding about those of
+/// them that were `requested`, and else about all that was.
+fn exchange_rows(ctx: &SuiteContext, entries: &[Arc<LogEntry>], requested: &[Arc<LogEntry>]) -> Vec<TargetMenuItem> {
     let sinks = ctx.sink_names();
     let row = |t: &str| {
-        let about = if t == MessageActions::SCANNER { requested } else { entries };
-        item(&MessageActions::send_label(t), !about.is_empty(), TargetAction::SendTo(t.into(), about.to_vec()))
+        let about = match t {
+            MessageActions::AGENT => entries.to_vec(),
+            MessageActions::FINDINGS => entries.iter().filter(|e| requested.iter().any(|r| Arc::ptr_eq(e, r))).cloned().collect(),
+            _ => requested.to_vec(),
+        };
+        item(&MessageActions::send_label(t), !about.is_empty(), TargetAction::SendTo(t.into(), about))
     };
-    let mut rows: Vec<_> = MessageActions::AI.into_iter().filter(|t| sinks.iter().any(|s| s == t)).map(row).collect();
+    let mut rows: Vec<_> = MessageActions::EXCHANGE.into_iter().filter(|t| sinks.iter().any(|s| s == t)).map(row).collect();
     if !rows.is_empty() {
         rows.push(TargetMenuItem::Separator);
     }

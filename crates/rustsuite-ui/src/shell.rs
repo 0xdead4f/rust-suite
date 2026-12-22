@@ -1,6 +1,7 @@
 //! What a tool asks of the shell. Until the app [`install`]s one, every call does nothing. The
 //! calls that act run once the current update is over, so they work from anywhere on the UI thread.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -65,6 +66,30 @@ pub fn select_tool(name: &str, cx: &mut App) {
 pub fn badge_tool(name: &str, cx: &mut App) {
     let name = name.to_string();
     later(cx, move |s, cx| s.badge_tool(&name, cx));
+}
+
+type Opener = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+#[derive(Default)]
+struct Openers(HashMap<&'static str, Opener>);
+
+impl Global for Openers {}
+
+/// `show` puts what has an id of its own in the tool `name`, such as a chat, on show there for [`open`].
+pub fn opens(name: &'static str, cx: &mut App, show: impl Fn(&str, &mut Window, &mut App) + 'static) {
+    cx.default_global::<Openers>().0.insert(name, Rc::new(show));
+}
+
+/// Bring the tool `name` to the front, with what has this `id` in it.
+pub fn open(name: &'static str, id: &str, cx: &mut App) {
+    select_tool(name, cx);
+    let id = id.to_string();
+    with_main_window(cx, move |window, cx| {
+        let show = cx.try_global::<Openers>().and_then(|openers| openers.0.get(name).cloned());
+        if let Some(show) = show {
+            show(&id, window, cx);
+        }
+    });
 }
 
 pub fn select_tab(tool: &str, tab: &str, cx: &mut App) {

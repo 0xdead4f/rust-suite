@@ -41,7 +41,7 @@ fn ask_ai_comes_first_and_hands_over_the_exchange_and_the_selected_text() {
         g.lock().unwrap().push([text(req), text(resp), caption.map(str::to_string)]);
     });
     ctx.register_sink("agent", sink.clone());
-    ctx.register_sink("ai-scan", sink);
+    ctx.register_sink("ai-scan", sink.clone());
     let (req, resp) = ("GET /p HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\nhi");
     let mut ed = MessageEditorModel::new(Some(ctx.clone()), MessageEditorModel::REQUEST, false);
     let env = EditorMenuEnv { selection: "/p".into(), related_response: message(resp), ..Default::default() };
@@ -62,6 +62,23 @@ fn ask_ai_comes_first_and_hands_over_the_exchange_and_the_selected_text() {
     assert_eq!(labels(&ed.build_menu(&env))[..3], ["Ask AI", "AI scan", "-"]);
     ed.perform_label("AI scan", &env);
     assert_eq!(std::mem::take(&mut *got.lock().unwrap()), [[own(req), own(resp), None]]);
+
+    // So does a finding, which has its response with it.
+    ctx.register_sink("issue", sink);
+    assert_eq!(labels(&ed.build_menu(&env))[..4], ["Ask AI", "AI scan", "Add to finding", "-"]);
+    ed.perform_label("Add to finding", &env);
+    assert_eq!(std::mem::take(&mut *got.lock().unwrap()), [[own(req), own(resp), None]]);
+
+    // Of a request edited since, what was sent goes, wherever the editor points now.
+    let mut edited = MessageEditorModel::new(Some(ctx.clone()), MessageEditorModel::REQUEST, true);
+    edited.set_message(None, message("GET /later HTTP/1.1\r\n\r\n"), None);
+    let after = EditorMenuEnv { answered: Some((HttpService::new("a.test", 443, true), message(req).unwrap())), ..env.clone() };
+    assert!(!labels(&edited.build_menu(&env)).contains(&"Add to finding".to_string()));
+    assert_eq!(labels(&edited.build_menu(&after))[..2], ["Ask AI", "Add to finding"]);
+    edited.perform_label("Add to finding", &after);
+    edited.perform_label("Add to finding", &EditorMenuEnv { related_response: Some(HttpMessage::default()), ..after.clone() });
+    assert_eq!(std::mem::take(&mut *got.lock().unwrap()), [[own(req), own(resp), None], [own(req), None, None]], "no answer came to the second");
+    assert!(!labels(&ed.build_menu(&EditorMenuEnv { link: true, ..Default::default() })).contains(&"Add to finding".to_string()), "nobody sent it");
 
     // A history entry goes as one, with its number.
     let entry = ctx.record("proxy", HttpService::new("a.test", 443, true), message("GET /entry HTTP/1.1\r\n\r\n"));

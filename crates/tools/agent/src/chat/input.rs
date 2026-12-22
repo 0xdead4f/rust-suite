@@ -19,7 +19,7 @@ use rustsuite_ui::{glyphs, settings_dialog, shell};
 
 use super::Chat;
 use super::conversation::chip;
-use crate::{NAME, tab_leaves};
+use crate::NAME;
 
 /// More than these are narrowed down by typing on.
 const MAX_SKILLS: usize = 8;
@@ -127,7 +127,7 @@ impl Chat {
                 if made.is_empty() {
                     return;
                 }
-                if v.open.is_some() || v.findings.is_some() {
+                if v.open.is_some() {
                     v.show(None, window, cx);
                 }
                 for one in made {
@@ -196,7 +196,7 @@ impl Chat {
             1 => "Its answer is replaced, and the question after it is deleted.".into(),
             n => format!("Its answer is replaced, and the {n} questions after it are deleted."),
         };
-        let stays = if used { " The agent may use its tools again. What it has sent stays in HTTP history, and what it has found on the list of findings." } else { "" };
+        let stays = if used { " The agent may use its tools again. What it has sent stays in HTTP history, and what it has found in Issue." } else { "" };
         let (view, text) = (cx.entity().downgrade(), SharedString::from(goes + stays));
         OptionDialog::new("Rerun this question?").kind(DialogKind::Question).buttons(&["Cancel", "Rerun"]).primary(1).show(
             window,
@@ -448,7 +448,7 @@ impl Chat {
                     cx.stop_propagation();
                 }
             }))
-            .map(tab_leaves)
+            .map(ui::tab_leaves)
             .capture_action(cx.listener(|v, _: &MoveUp, _, cx| {
                 if v.step(false, cx) {
                     cx.stop_propagation();

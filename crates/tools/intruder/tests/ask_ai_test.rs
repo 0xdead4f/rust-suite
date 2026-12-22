@@ -21,8 +21,12 @@ impl Render for Page {
     }
 }
 
-/// Right clicks at `x`, `y` in the element `id`, and chooses "Ask AI".
-fn ask(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>, (x, y): (f32, f32)) {
+fn ask(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>, at: (f32, f32)) {
+    choose(cx, window, id, at, "Ask AI");
+}
+
+/// Right clicks at `x`, `y` in the element `id`, and chooses `item`.
+fn choose(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>, (x, y): (f32, f32), item: &'static str) {
     let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -32,7 +36,7 @@ fn ask(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let at = window.find_by_label("Ask AI").bounds().center() - window.find("popup-menu").bounds().origin;
+        let at = window.find_by_label(item).bounds().center() - window.find("popup-menu").bounds().origin;
         window.click_at("popup-menu", at, cx);
     })
     .expect("choose");
@@ -48,7 +52,7 @@ fn the_request_and_every_chosen_result_go_to_the_agent(cx: &mut TestAppContext) 
     let sink: Arc<dyn MessageSink> = Arc::new(move |svc: Option<&HttpService>, req: Option<&HttpMessage>, resp: Option<&HttpMessage>, _: Option<&str>| {
         heard.lock().unwrap().push((svc.unwrap().url(), req.unwrap().start_line(), resp.is_some()));
     });
-    ctx.register_sink("agent", sink);
+    ctx.register_sink("agent", sink.clone());
 
     let suite = ctx.clone();
     let (window, _) = testing::open(cx, size(px(1200.), px(800.)), move |window, cx| {
@@ -86,5 +90,16 @@ fn the_request_and_every_chosen_result_go_to_the_agent(cx: &mut TestAppContext) 
     assert_eq!(std::mem::take(&mut *asked.lock().unwrap()), both([3, 2]));
     cx.update_window(window, |_, window, cx| window.press("ctrl-shift-a", cx)).expect("press");
     cx.run_until_parked();
-    assert_eq!(*asked.lock().unwrap(), both([3, 2]), "by its key too");
+    assert_eq!(std::mem::take(&mut *asked.lock().unwrap()), both([3, 2]), "by its key too");
+
+    // A finding is shown by the whole exchange, which the history has though the attack kept no responses.
+    ctx.register_sink("issue", sink);
+    let bare = AttackResult { response: None, ..result(4) };
+    let logged = ctx.record("intruder", bare.svc.clone().unwrap(), bare.request.clone().unwrap());
+    logged.set_response(HttpMessage::new(b"HTTP/1.1 200 X\r\n\r\n".to_vec()));
+    cx.update(|cx| view.update(cx, |v, cx| v.add_results(vec![bare], cx)));
+    cx.run_until_parked();
+    // The newest is on top.
+    choose(cx, window, "table-inner", (100., 40.), "Add to finding");
+    assert_eq!(*asked.lock().unwrap(), [("https://example.com".to_string(), "GET /4 HTTP/1.1".to_string(), true)]);
 }
