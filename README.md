@@ -108,7 +108,7 @@ is folded into one line, which opens to every step.
 - **Choose the effort.** Beside the model, set how long it thinks before it answers. Each chat keeps its own.
 - **See how each chat is.** The list says which chats run, for how long and with which tool, which wait for you, failed
   or have a new answer, and which have pages open in the browser.
-- **Browse together.** The agent opens pages in a browser beside the chat, reads them, clicks and types. Watch it, take a
+- **Browse together.** The agent works in tabs of a browser beside the chat: it reads pages, clicks and types. Watch it, take a
   page over, for example to sign in, and hand it back. **Browser**, over each chat, opens it for your own use too. Every
   request goes through the proxy and lands in HTTP history.
 - **Scan in the background.** Right-click one or more requests and choose **AI scan**. A passive scan only reads what was

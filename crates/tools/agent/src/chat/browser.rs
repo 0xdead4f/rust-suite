@@ -248,8 +248,7 @@ impl Chat {
                     self.pages.open.insert(id.into());
                 }
             }
-            // The agent would wait for what the user has long done with.
-            browser.find(id).iter().flat_map(|s| s.pages()).filter(|p| p.now().taken).for_each(|p| p.hand_back(false));
+            browser.find(id).iter().for_each(|s| s.go_on());
         }
     }
 
@@ -576,7 +575,7 @@ impl Chat {
             step("agent-page-reload", |c| glyphs::restore(14., c), "Load it again", page.is_some() && !now.lost, |p| p.reload())
         };
         let at = self.pages.outside.as_ref().unwrap_or(&now.url);
-        let scope = session.filter(|_| !at.is_empty() && !self.pages.fresh).map(|_| {
+        let scope = session.filter(|_| HttpService::parse(at).is_some() && !self.pages.fresh).map(|_| {
             if self.within(at) {
                 div().flex().items_center().gap(px(3.)).text_color(p.ok).child(glyphs::tick(12., p.ok)).child(ui::text("In scope"))
             } else {
@@ -914,8 +913,8 @@ fn attach(page: Arc<Page>, window: &mut Window, cx: &mut Context<Chat>) {
         this.update_in(cx, |v, window, cx| match read {
             Ok(text) => {
                 // Without its title: the label stands outside of what is marked as a site's words.
-                let label = format!("Page {} on {}", page.id, HttpService::parse(&text.url).map_or_else(String::new, |s| s.host().to_string()));
-                let text = format!("Page {} of the suite's browser: {}\nTitle: {}\n\n{}", page.id, text.url, text.title, clip(text.text, MAX_ATTACHED));
+                let label = format!("Tab {} on {}", page.id, HttpService::parse(&text.url).map_or_else(String::new, |s| s.host().to_string()));
+                let text = format!("Tab {} of the suite's browser: {}\nTitle: {}\n\n{}", page.id, text.url, text.title, clip(text.text, MAX_ATTACHED));
                 let one = Attachment { label, text };
                 v.attached.retain(|a| a.label != one.label);
                 v.attached.push(one);

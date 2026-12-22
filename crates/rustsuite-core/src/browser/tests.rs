@@ -204,7 +204,7 @@ fn a_page_is_opened_read_and_used_within_the_scope() {
         page.take(None);
         assert!(acts.join().unwrap().unwrap_err().contains("taken the page over"));
     });
-    assert!(!page.read().unwrap().text.contains("99"));
+    assert!(!page.read().unwrap().text.contains("= \"99\""));
     // One that the agent opens meanwhile does not push it aside, but what it opens itself does.
     let other = chat.open(&format!("{url}window"), Some(me.clone())).unwrap();
     assert_eq!(chat.shown().map(|p| p.id), Some(page.id));
@@ -229,11 +229,32 @@ fn a_page_is_opened_read_and_used_within_the_scope() {
     let window = chat.shown().unwrap();
     window.show(300, 200);
     until("a picture of the new window", || window.frame().is_some());
+    // The sign-in that was asked for ended in the window: that gives back the page it came from too.
+    page.take(Some((&me, "Sign in")));
+    window.take(None);
+    window.hand_back(false);
+    assert!(!page.now().taken && !window.now().taken);
     chat.close(window.id);
     assert_eq!(chat.shown().map(|p| p.id), Some(page.id));
     page.click(number(&text, "Away")).unwrap();
-    until("the way out is closed", || chat.outside(&page.now().url).as_deref() == Some("elsewhere.test"));
+    until("the way out is closed", || chat.outside(&page.now().url).as_deref() == Some("elsewhere.test") && page.now().back);
     assert!(!recorded().iter().any(|u| u.contains("elsewhere")));
+
+    // A subagent that is done leaves no tab of its own, and gives back what the user let it have.
+    let helper = Agent { chat: "helper".into(), name: Some("explore".into()) };
+    let (its, users) = (chat.new_page(Some(helper.clone())).unwrap(), chat.new_page(None).unwrap());
+    users.take(Some((&helper, "Sign in")));
+    users.hand_back(false);
+    let taken = chat.new_page(Some(helper.clone())).unwrap();
+    taken.take(None);
+    chat.close_those_of("helper");
+    assert!(chat.page(its.id).is_none() && chat.page(page.id).is_some());
+    assert!(chat.page(users.id).is_some_and(|p| p.now().agent.is_none() && p.now().by_user));
+    assert!(chat.page(taken.id).is_some_and(|p| p.now().agent.as_ref() == Some(&helper) && p.now().taken), "the user works in it");
+    chat.go_on();
+    assert!(chat.page(taken.id).is_some_and(|p| p.now().agent.is_none() && p.now().by_user && !p.now().taken));
+    chat.close(users.id);
+    chat.close(taken.id);
 
     // The browser ends; the chat opens its page again, with its cookies.
     page.go(&url);

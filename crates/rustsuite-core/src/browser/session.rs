@@ -159,7 +159,7 @@ impl Session {
     /// The browser has made a page here: one that was asked for, or one that `opener` opened by itself.
     pub(super) fn attached(&self, id: u64, target: &str, session: &str, opener: Option<&str>, cdp: &Arc<Cdp>) -> Arc<Page> {
         let opener = opener.and_then(|o| self.pages.lock().iter().find(|p| p.target == o).cloned());
-        let now = opener.as_ref().map(|p| p.with(|n| Now { agent: n.agent.clone(), taken: n.taken, ..Now::default() })).unwrap_or_default();
+        let now = opener.as_ref().map(|p| p.with(|n| Now { agent: n.agent.clone(), by_user: n.by_user, taken: n.taken, ..Now::default() })).unwrap_or_default();
         let page = Page::new(id, opener.as_ref().map(|p| p.id), target, session, cdp, &self.me, now);
         self.pages.lock().push(page.clone());
         page.set_up(self.recorded.is_none());
@@ -244,6 +244,13 @@ impl Session {
         if HttpService::parse(url).is_none() {
             return Err("Only http and https addresses can be opened.".into());
         }
+        let page = self.new_page(agent)?;
+        page.go(url);
+        Ok(page)
+    }
+
+    /// An empty page for `agent`, or for the user.
+    pub fn new_page(&self, agent: Option<Agent>) -> Result<Arc<Page>, String> {
         let (cdp, context) = self.ready()?;
         // In a window of its own a page goes on being drawn while others are in front.
         let made = cdp.call("", "Target.createTarget", json!({"url": "about:blank", "browserContextId": context, "newWindow": true}))?;
@@ -261,13 +268,12 @@ impl Session {
         // Its answer comes when the page is set up: what happens in it is heard from then on.
         page.call("Page.getFrameTree", json!({}))?;
         let users = agent.is_none();
-        page.change(|n| n.agent = agent);
+        page.change(|n| (n.agent, n.by_user) = (agent, users));
         if users {
             self.show(page.id);
         } else {
             self.bring(&page);
         }
-        page.go(url);
         Ok(page)
     }
 
@@ -275,7 +281,8 @@ impl Session {
     pub fn reopen(&self, id: u64) -> Result<Arc<Page>, String> {
         let old = self.page(id).ok_or("The page is closed.")?.now();
         let url = if old.going.is_empty() { old.url } else { old.going };
-        let page = self.open(&url, old.agent)?;
+        let page = if HttpService::parse(&url).is_some() { self.open(&url, old.agent)? } else { self.new_page(old.agent)? };
+        page.change(|n| n.by_user = old.by_user);
         self.forget(id);
         Ok(page)
     }
@@ -284,6 +291,34 @@ impl Session {
         if let Some(page) = self.page(id) {
             page.cdp.send("", "Target.closeTarget", json!({"targetId": page.target}));
             self.forget(id);
+        }
+    }
+
+    /// The agent of `chat` is done: close what it has opened here. What the user opened is theirs again, and what they have
+    /// taken over stays out of the reach of the other agents until [`go_on`](Self::go_on).
+    pub fn close_those_of(&self, chat: &str) {
+        for page in self.pages() {
+            let now = page.now();
+            if now.taken || now.agent.is_none_or(|a| a.chat != chat) {
+                continue;
+            }
+            if now.by_user {
+                page.change(|n| n.agent = None);
+            } else {
+                self.close(page.id);
+            }
+        }
+    }
+
+    /// The user asks the agent anew. It would wait for what they have long done with; what they took from a subagent, which is
+    /// gone, is theirs.
+    pub fn go_on(&self) {
+        for page in self.pages().into_iter().filter(|p| p.with(|n| n.taken)) {
+            if page.with(|n| n.agent.as_ref().is_some_and(|a| a.chat != self.id())) {
+                page.change(|n| (n.agent, n.by_user, n.taken, n.asked) = (None, true, false, None));
+            } else {
+                page.hand_back(false);
+            }
         }
     }
 

@@ -904,7 +904,7 @@ fn the_browser_comes_up_beside_the_chat_and_is_shared(cx: &mut TestAppContext) {
     let url = format!("http://127.0.0.1:{site}/");
     let service = HttpService::parse(&url).expect("a service");
     let mut proxy = None;
-    let mut tab = Tab::open(cx, vec![calls("open_page", &json!({"url": url}))], |ctx| {
+    let mut tab = Tab::open(cx, vec![calls("new_browser_tab", &json!({}))], |ctx| {
         let dir = std::env::temp_dir().join(format!("rustsuite-panel-{}", std::process::id()));
         let server = ProxyServer::new(ctx, &dir).expect("a proxy");
         ctx.scope().include_url(&service, None, true);
@@ -977,22 +977,27 @@ fn the_browser_comes_up_beside_the_chat_and_is_shared(cx: &mut TestAppContext) {
     // What it shows can be attached, and the question makes the chat.
     tab.click("agent-page-attach");
     tab.wait("the page is attached", |t| t.read(|v, _| v.attached.len()) == 1);
-    assert_eq!(tab.read(|v, _| v.attached[0].label.clone()), format!("Page {} on 127.0.0.1", mine.id));
+    assert_eq!(tab.read(|v, _| v.attached[0].label.clone()), format!("Tab {} on 127.0.0.1", mine.id));
     tab.click("agent-browser-close");
     assert!(!tab.has("Shop"));
+    let next = mine.id + 1;
+    SCRIPT.lock().push_back(calls("navigate", &json!({"tab": next, "url": url})));
     tab.act(|window, cx| {
         window.click("agent-input", cx);
         window.input("Look", cx);
         window.press("enter", cx);
     });
+    // It comes up by itself for the tab of the agent, which has it until the user takes it.
     tab.seen();
-    tab.click("agent-allow");
-    // It comes up by itself for the page of the agent, which has it until the user takes it.
-    tab.wait("the agent's page", |t| t.has("The agent has this page"));
+    assert!(tab.has("New page"), "{:?}", tab.texts());
     let id = tab.agent.chats.list()[0].id.clone();
     let pages = browser.find(&id).expect("the pages of the chat");
     assert_eq!(pages.pages().len(), 2, "the one opened before is there too");
     let its = pages.shown().expect("the page");
+    assert_eq!(its.id, next);
+    tab.click("agent-allow");
+    tab.wait("the agent's page", |t| t.has("The agent has this page") && its.now().title == "Shop" && !its.now().loading);
+    assert_eq!(pages.pages().len(), 2, "it went on in the tab it had");
     tab.click("web-page");
     tab.act(|window, cx| window.press("x", cx));
     tab.click("agent-page-take");
@@ -1000,7 +1005,7 @@ fn the_browser_comes_up_beside_the_chat_and_is_shared(cx: &mut TestAppContext) {
     tab.click("web-page");
     tab.act(|window, cx| window.press("y", cx));
     tab.wait("what the user typed", |_| its.read().is_ok_and(|read| read.text.contains("\"y\"")));
-    SCRIPT.lock().push_back(calls("use_page", &json!({"page": its.id, "action": "reload"})));
+    SCRIPT.lock().push_back(calls("use_page", &json!({"tab": its.id, "action": "reload"})));
     tab.click("agent-page-hand");
     tab.seen();
     assert!(tab.has("Allow in this chat covers every later click and entry on pages in scope."), "{:?}", tab.texts());

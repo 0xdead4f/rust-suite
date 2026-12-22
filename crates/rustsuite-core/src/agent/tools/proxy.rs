@@ -94,14 +94,16 @@ pub(super) fn tools() -> Vec<Tool> {
             |run, args| set_listener(run.ctx, &parse(args)?),
         ),
         Tool::new(
-            "open_browser",
+            OPEN_BROWSER,
             Effect::Sends,
-            "Open RustSuite's browser, which goes through the proxy, for the user to work in: at a URL in scope, or at its start page.",
+            "Over MCP only: open RustSuite's browser window, which goes through the proxy, for the user to work in, at a URL in scope or at its start page.",
             object(json!({"url": {"type": "string"}}), &[]),
             |run, args| open_browser(run.ctx, &parse(args)?),
         ),
     ]
 }
+
+pub(super) const OPEN_BROWSER: &str = "open_browser";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

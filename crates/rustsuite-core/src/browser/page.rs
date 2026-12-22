@@ -103,6 +103,8 @@ pub struct Now {
     pub lost: bool,
     /// Whose page it is; none for one of the user's.
     pub agent: Option<Agent>,
+    /// The user opened it, though they may have given it to the agent since.
+    pub by_user: bool,
     /// The user has it: the agent waits.
     pub taken: bool,
     /// Why the agent handed it over.
@@ -370,12 +372,15 @@ impl Page {
         let me = self.clone();
         self.cdp.then(&self.session, "Page.getNavigationHistory", json!({}), move |answer| {
             let Ok(history) = answer else { return };
-            let (at, all) = (history["currentIndex"].as_u64().unwrap_or(0) as usize, history["entries"].as_array().map_or(0, Vec::len));
-            // The empty page it began with is none to go back to.
-            let first = history["entries"][0]["url"].as_str() == Some("about:blank");
-            let title = history["entries"][at]["title"].as_str().unwrap_or_default();
-            me.change(|n| (n.title, n.back, n.forward) = (title.into(), at > usize::from(first), at + 1 < all));
+            let title = history["entries"][history["currentIndex"].as_u64().unwrap_or(0) as usize]["title"].as_str().unwrap_or_default();
+            me.change(|n| (n.title, (n.back, n.forward)) = (title.into(), ways(&history)));
         });
+    }
+
+    /// Whether there is a page to go back to, or forward: asked of the browser, as nothing is heard of what a frame goes to.
+    pub fn can_step(&self, back: bool) -> Result<bool, String> {
+        let (behind, ahead) = ways(&self.call("Page.getNavigationHistory", json!({}))?);
+        Ok(if back { behind } else { ahead })
     }
 
     pub(super) fn lose(&self) {
@@ -761,6 +766,11 @@ impl Page {
         });
     }
 
+    /// It is one that `agent` has opened, whosever page it did that from.
+    pub fn give_to(&self, agent: &Agent) {
+        self.change(|n| (n.agent, n.by_user) = (Some(agent.clone()), false));
+    }
+
     /// The agent may go on, or has it for the first time.
     pub fn hand_back(&self, skipped: bool) {
         let chat = self.chat.upgrade();
@@ -770,6 +780,10 @@ impl Page {
                 n.agent.get_or_insert_with(|| Agent { chat: chat.id(), name: None });
             }
         });
+        // The user may have done what they were asked for in a page that the one handed over has opened.
+        if let Some(asked) = self.opener.and_then(|id| chat?.page(id)).filter(|p| p.with(|n| n.asked.is_some())) {
+            asked.hand_back(skipped);
+        }
     }
 
     /// Wait for the user to hand it back; false when they stopped the agent or closed the page.
@@ -782,6 +796,14 @@ impl Page {
         }
         true
     }
+}
+
+/// Whether a history has something before the page it is at, and after it.
+fn ways(history: &Value) -> (bool, bool) {
+    let (at, all) = (history["currentIndex"].as_u64().unwrap_or(0) as usize, history["entries"].as_array().map_or(0, Vec::len));
+    // The empty page it began with is none to go back to.
+    let first = history["entries"][0]["url"].as_str() == Some("about:blank");
+    (at > usize::from(first), at + 1 < all)
 }
 
 /// What was done brought up a message of the page, which is told of with the page.

@@ -273,9 +273,10 @@ fn skill() -> Tool {
     Tool { group: "Skills".into(), ..tool }
 }
 
-/// The tools the agent may use.
+/// The tools the agent may use. It has tabs of its own beside the chat: the window is for the agents of other programs, and
+/// would get another tab with every address.
 pub fn offered() -> Vec<Tool> {
-    all().into_iter().filter(|t| t.mode() != Mode::Off).collect()
+    all().into_iter().filter(|t| t.mode() != Mode::Off && t.name != proxy::OPEN_BROWSER).collect()
 }
 
 /// An object schema with these properties and no others.

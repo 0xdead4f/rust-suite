@@ -977,6 +977,8 @@ impl Guest<'_> {
         let done = Debug::catch(|| turn::run(ctx, &model, &guest, Some(helper))).unwrap_or_else(|_| Err("Something in the suite failed; see Alerts.".into()));
         let error = done.err().map(|failure| failure.text);
         guest.edit(&id, |c| c.rest(error.clone()));
+        // Nobody goes on in its tabs: not even it, as it is not asked again.
+        self.chats.with_browser(|browser| browser.find(self.root).iter().for_each(|pages| pages.close_those_of(&id)));
         let said = |m: &Arc<Message>| if let Message::Assistant(turn) = &**m { Some(turn.text()).filter(|t| !t.trim().is_empty()) } else { None };
         let history = guest.history();
         // What it said before its last answer is no report.
