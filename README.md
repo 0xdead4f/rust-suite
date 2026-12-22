@@ -3,8 +3,8 @@
 </h1>
 
 <p align="center">
-  <b>A lightweight Burp Suite alternative.</b><br>
-  A minimal rewrite in Rust, lightweight, and full AI integration.
+  <b>An AI-first, lightweight alternative to Burp Suite.</b><br>
+  A minimal rewrite of Open Suite in Rust, with an AI agent that works in every tool.
 </p>
 
 <p align="center">
@@ -15,19 +15,25 @@
 
 <p align="center">
   <a href="#build-and-run">Build and run</a> ·
-  <a href="#capture-your-first-request">First request</a> ·
+  <a href="#first-steps">First steps</a> ·
   <a href="#ai-agent">AI Agent</a> ·
-  <a href="#issue">Issue</a> ·
   <a href="#use-it-from-claude-code">MCP server</a> ·
+  <a href="#issue">Issue</a> ·
   <a href="#keys">Keys</a> ·
   <a href="#your-data">Your data</a> ·
   <a href="#development">Development</a>
 </p>
 
-AI first burpsuite alternative, [OpenSuite](https://github.com/open-web-security/open-suite) rust rewrite, RustSuite is a native desktop app for testing the security of web sites. It sits between your browser and the site you
-test, records every request, and lets you change, repeat and automate them.
+RustSuite is [Open Suite](https://github.com/open-web-security/open-suite) rewritten in Rust with AI first: a native
+desktop app for testing the security of web sites. It sits between your browser and the site you test, records every
+request, and lets you change, repeat and automate them.
 
-![Proxy history with a request and its response](docs/screenshots/proxy.png)
+Ask its agent a question, and it does that work in front of you. It reads the traffic, signs in and clicks through the
+site in a browser beside the chat, and hands you each finding with the requests that prove it.
+
+![The agent has signed in to a shop in the browser beside the chat, and shows that one customer can read the order of another](docs/screenshots/agent.png)
+
+<p align="center"><sub>The pictures on this page show a demo shop, and the agent's answers in them are scripted.</sub></p>
 
 > [!IMPORTANT]
 > Use RustSuite only on systems you own or have written permission to test.
@@ -36,17 +42,19 @@ test, records every request, and lets you change, repeat and automate them.
 
 | Tool | Use it to |
 |---|---|
-| **Proxy** | Intercept and edit HTTP and HTTPS requests, responses and WebSocket messages. Search the history, and change traffic as it passes with match and replace rules. Speaks HTTP/2 to servers that offer it. |
-| **Repeater** | Edit a request, send it again, and step through the tab's history. |
-| **Intruder** | Automate a request with Sniper, Battering ram, Pitchfork and Cluster bomb attacks. Twelve payload generators, processing rules, grep columns and resource pools. |
-| **Target** | See the site map built from your traffic, and set the scope the other tools follow. |
+| **AI Agent** | Ask a model of your choice about any request, or let it test the site in the tools below, with your permission. |
+| **Proxy** | Intercept and edit HTTP and HTTPS requests, responses and WebSocket messages. Search the history, and change traffic as it passes with match and replace rules. |
+| **Repeater** | Edit a request, send it again, over HTTP/2 where the server offers it, and step through the tab's history. |
+| **Intruder** | Automate a request with Sniper, Battering ram, Pitchfork and Cluster bomb attacks. Twelve payload types, processing rules, grep columns and resource pools. |
+| **Target** | See the site map built from your traffic, and set the scope: the agent keeps to it, and the other tools can be limited to it. |
 | **Issue** | Keep the findings of the project, yours and the agent's, with the requests that show them. |
-| **AI Agent** | Ask a model of your choice about any request, or let it work in the tools above with your permission. |
-| **MCP server** | Give the agent's tools to Claude Code and other MCP clients. |
+| **MCP server** | Let Claude Code and other MCP clients read the traffic and use the Proxy, Repeater, Intruder and Target. |
 
-| Repeater | Intruder |
+| Proxy | Repeater |
 |---|---|
-| ![Repeater with an edited request and its response](docs/screenshots/repeater.png) | ![Results of an Intruder attack](docs/screenshots/intruder.png) |
+| ![The HTTP history with a request and its response](docs/screenshots/proxy.png) | ![An edited request and the response to it](docs/screenshots/repeater.png) |
+| **Intruder** | **Issue** |
+| ![The results of an attack that tried 17 order numbers](docs/screenshots/intruder.png) | ![The findings of the project, one of them open with its description, fix and request](docs/screenshots/issue.png) |
 
 ## Build and run
 
@@ -75,54 +83,56 @@ packages for your system below; the first build fetches the right Rust version b
 | `./package-appimage.sh` | Linux x86-64 | `dist/rustsuite-x86_64.appimage` |
 | `./package-windows.sh` | 64-bit Windows, in Git Bash | `dist/rustsuite-windows-x64.zip` |
 
-The packages are not signed by Apple or Microsoft, so the system asks once before the first start. On Linux,
-`./install-desktop.sh` adds this checkout to the application menu.
+The packages are not signed by Apple or Microsoft, so allow the first start once: on macOS under **System Settings >
+Privacy & Security > Open Anyway**, on Windows with **More info > Run anyway**. On Linux, `./install-desktop.sh` adds this
+checkout to the application menu.
 
 </details>
 
-## Capture your first request
+## First steps
+
+**Capture a request**
 
 1. Start RustSuite and choose a temporary project or a project file. The proxy listens on `127.0.0.1:8080`.
-2. Open **Proxy > Intercept > Open browser**. RustSuite starts Chrome or Chromium already set up, its window in
-   RustSuite's red so that you can tell it from your own, and offers to download Chromium if you have neither.
-3. Browse the site. Its requests show up in **Proxy > HTTP history**.
-4. Right-click a request to send it to Repeater or Intruder, or to ask the AI Agent about it.
+2. Open **Proxy > Intercept > Open browser**. RustSuite starts the Chrome, Chromium, Brave or (on Windows) Edge you have,
+   already set up, and offers to download Chromium if there is none. Its window is in RustSuite's red, so that you can
+   tell it from your own.
+3. Browse the site. Its requests show up in **Proxy > HTTP history**. Right-click one to send it to another tool.
 
-**Render**, over a response, draws it as a browser would, from what was recorded: scripts are off, and nothing is sent until
-you press **Load them** for the parts that are missing. This and the browser of the AI Agent use the Chrome or Chromium you
-have, or the one RustSuite downloads.
+**Put the agent to work**
+
+1. In **Settings > AI Agent > Models**, enter the key of a provider, then choose a model.
+2. In **Target > Site map**, right-click the site and choose **Add to scope**. The agent sees only what is in scope and
+   what you attach.
+3. Right-click a request and choose **Ask AI**, or open the **AI Agent** tab and ask.
 
 **To use your own browser**, set its HTTP and HTTPS proxy to `127.0.0.1:8080`, visit <http://rustsuite/> through it, and
 install the CA certificate linked there. Remove the certificate when you are done testing.
 
+**Render**, over a response, draws it as a browser would, from what was recorded: scripts are off, and nothing is sent
+until you press **Load them** for the parts that are missing. Render and the agent start the same kind of
+browser that **Open browser** finds or downloads.
+
 ## AI Agent
-
-![A chat with its steps folded, three subagents and the weakness they showed](docs/screenshots/agent.png)
-
-Right-click a request anywhere and choose **Ask AI**, or open the **AI Agent** tab. What the agent does with its tools
-is folded into one line, which opens to every step.
 
 - **Bring any model.** Anthropic, OpenAI, Google Gemini, OpenRouter and others, Ollama and llama.cpp on your own
   computer, or any address that speaks the OpenAI or Anthropic format. For Claude you can also sign in with
   `ant auth login` in place of a key.
-- **Copy, edit and rerun.** Copy a question, an answer, a result or the whole chat as Markdown. Rerun a question for
-  another answer, also from another model, or edit it first. What came after it is replaced.
-- **Choose the effort.** Beside the model, set how long it thinks before it answers. Each chat keeps its own.
-- **See how each chat is.** The list says which chats run, for how long and with which tool, which wait for you, failed
-  or have a new answer, and which have pages open in the browser.
-- **Browse together.** The agent works in tabs of a browser beside the chat: it reads pages, clicks and types. Watch it, take a
-  page over, for example to sign in, and hand it back. **Browser**, over each chat, opens it for your own use too. Every
-  request goes through the proxy and lands in HTTP history.
+- **Browse together.** The agent works in tabs of a browser beside the chat: it reads pages, clicks and types. Watch it,
+  take a page over, for example to sign in, and hand it back. **Browser**, over each chat, opens it for your own use too.
+  Every request goes through the proxy and lands in HTTP history.
 - **Scan in the background.** Right-click one or more requests and choose **AI scan**. A passive scan only reads what was
-  recorded; an active one also sends test requests to the hosts you chose. The scan has a chat of its own and tells you
-  when it is done.
-- **Get findings with proof.** What a scan can show to be wrong is listed in the **Issue** tab, with the requests that
+  recorded; an active one also sends test requests to the hosts you chose. It tells you when it is done.
+- **Get findings with proof.** What the agent can show to be wrong is listed in the **Issue** tab, with the requests that
   show it.
-- **Split large tasks.** The agent hands parts to subagents, which work side by side and report back. Four are built in:
+- **Split large tasks.** It hands parts to subagents, which work side by side and report back. Four are built in:
   `general`, `scout`, `tester` and `verifier`.
-- **See what it did.** **Trace**, over each chat, adds up its tokens, cost and time, and lists the tools it used, the
-  addresses it sent requests to or read, and every step, its subagents' included. Click an address or a step to open its
+- **See what it did.** Its steps are folded into one line, which opens to every one. **Trace**, over each chat, adds up
+  tokens, cost and time, and lists the tools it used and the addresses it sent requests to or read. Click one to open its
   recorded requests and responses.
+- **Steer each chat.** Set how long the model thinks before it answers. Edit a question or rerun it, also with another
+  model: what came after it is replaced. Copy an answer or the whole chat as Markdown. The list shows which chats run,
+  wait for you, failed or have a new answer.
 
 Set it up in **Settings > AI Agent**:
 
@@ -139,8 +149,9 @@ Set it up in **Settings > AI Agent**:
 
 - **Scope.** It reads and sends only what is in **Target > Scope**, and what you attach yourself. With an empty scope it
   sees nothing. Pages in its browser load nothing from other hosts either, unless you allow a host for that chat.
-- **Your permission.** It asks before it sends a request, opens or uses a page, or changes something, until you allow
-  that tool. It always asks before it changes the scope. So do its subagents.
+- **Your permission.** It asks before it sends a request, opens or uses a page, or changes a setting or a proxy rule,
+  until you allow that tool. It always asks before it changes the scope. So do its subagents. It adds notes, findings
+  and tabs, and saves the project, without asking.
 - **Bypass Permission.** Switch this on under the question to let one chat work without you. It asks for nothing, and
   nothing is blocked in its browser: pages load from any host, and it can follow them there, such as to sign in. It still
   opens and sends only what is in scope, and cannot change the scope. Tools that are off stay off. What only you can do,
@@ -170,7 +181,8 @@ RustSuite is an MCP server too, so Claude Code and other MCP clients can read it
    ```
 
 The server listens on this computer only and needs the token. A client gets the tools set to **Allow**, and those that
-send requests unless they are off. RustSuite does not ask before it sends one for a client, so let your client ask.
+send requests unless they are off, but never the agent's browser, findings, subagents, skills or other MCP servers.
+RustSuite does not ask before it sends a request for a client, so let your client ask.
 
 ## Issue
 
@@ -196,8 +208,8 @@ The **Issue** tab lists the findings of the project: what the agent reports, and
 | `Ctrl+=`, `Ctrl+-` | Next tab, previous tab |
 | `Ctrl++`, `Ctrl+_` (macOS: `⌘=`, `⌘-`) | Larger text, smaller text |
 
-On macOS, ⌘ works in place of Ctrl too, except for the tab keys and `Ctrl+Space`. Change the keys in
-**Settings > User interface > Hotkeys**.
+On macOS, ⌘ works in place of Ctrl too, except for the tab keys and `Ctrl+Space`. Change the keys, except those
+for the text size, in **Settings > User interface > Hotkeys**.
 
 ## Themes and start options
 
@@ -236,13 +248,14 @@ cargo fmt --all
 | `crates/tools/*` | One crate for each tool's interface |
 | `crates/rustsuite` | The app: windows, settings, project files |
 
-[PORTING.md](PORTING.md) explains how the code is laid out and why, and [docs/porting](docs/porting) has notes on each part.
+[PORTING.md](PORTING.md) explains how the code is laid out and why, and [docs/porting](docs/porting) has notes on
+the parts that come from Open Suite.
 
 ## Licence and credit
 
 RustSuite is released under [AGPL-3.0](LICENSE). It is a rewrite in Rust of
-[Open Suite](https://github.com/scottsturrock/open-suite) by Scott Sturrock and its contributors, reduced to the tools
-above; [NOTICE.md](NOTICE.md) lists the changes. It is not affiliated with the Rust Foundation, the Rust
-project or PortSwigger, the maker of Burp Suite.
+[Open Suite](https://github.com/open-web-security/open-suite) by Scott Sturrock and its contributors, reduced to
+Proxy, Repeater, Intruder and Target, with the AI Agent, MCP and Issue added; [NOTICE.md](NOTICE.md) lists the changes.
+It is not affiliated with the Rust Foundation, the Rust project or PortSwigger, the maker of Burp Suite.
 
 The logo is an R with an arrow cut clean through it: a request comes in, passes through your hands, and goes on.
