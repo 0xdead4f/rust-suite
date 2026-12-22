@@ -13,6 +13,7 @@ use rig_core::message::{AssistantContent, AssistantMessage, Message, StopReason,
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::config::Effort;
 use super::scan::{Finding, Scan, Severity};
 use super::subagents::{MAX_HELPERS, Subagent};
 use super::tools::{Effect, Place, Tool};
@@ -25,6 +26,8 @@ use crate::core::{Bytes, Debug, HttpClient, HttpMessage, HttpService, SuiteConte
 pub(super) const ATTACHED: &str = "Attached: ";
 const MAX_ATTACHED: usize = 40_000;
 const MAX_TITLE: usize = 60;
+/// In the [`Place`] of a call whose message is gone: the trace keeps the call.
+const GONE: usize = usize::MAX;
 
 /// Something of the suite the user asks about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +159,9 @@ pub struct Chat {
     pub updated: i64,
     /// What answers, as `provider/model`.
     pub model: String,
+    /// How long that thinks; none leaves it to the model. A chat of an earlier release has what the settings say.
+    #[serde(default = "usual_effort")]
+    pub effort: Option<Effort>,
     pub history: History,
     /// What it has cost in US dollars, as far as that is known.
     pub cost: f64,
@@ -183,9 +189,31 @@ pub struct Chat {
     running: Option<Scan>,
 }
 
+fn usual_effort() -> Option<Effort> {
+    config::get().effort
+}
+
 impl Chat {
     fn new(title: &str) -> Self {
-        Chat { id: new_id(), title: title.lines().next().unwrap_or_default().chars().take(MAX_TITLE).collect(), updated: now(), ..Default::default() }
+        let title = title.lines().next().unwrap_or_default().chars().take(MAX_TITLE).collect();
+        Chat { id: new_id(), title, updated: now(), effort: usual_effort(), ..Default::default() }
+    }
+
+    /// What it is at while it works, `helpers` being the subagents at work for it: the tool that runs or waits to be
+    /// allowed, or else a word for it.
+    fn doing(&self, helpers: &[&Chat]) -> Option<String> {
+        self.stop.as_ref()?;
+        if let Some(question) = std::iter::once(self).chain(helpers.iter().copied()).find_map(|c| c.question.as_ref()) {
+            return Some(question.tool.clone());
+        }
+        match (helpers.len(), self.trace.last()) {
+            (1, _) => Some("1 subagent".into()),
+            (n @ 2.., _) => Some(format!("{n} subagents")),
+            (_, Some(Step { took: None, did: Did::Called { tool, .. }, .. })) => Some(tool.clone()),
+            _ if self.thinking => Some("Thinking".into()),
+            _ if !self.partial.is_empty() => Some("Writing".into()),
+            _ => None,
+        }
     }
 
     /// The answer is over, whatever came of it.
@@ -227,6 +255,11 @@ impl Chat {
             _ => State::Waiting,
         }
     }
+}
+
+/// Whether `message` has words of the user's own, and not only what tools gave.
+fn is_question(message: &Message) -> bool {
+    matches!(message, Message::User { content } if content.iter().any(|part| matches!(part, UserContent::Text(_))))
 }
 
 fn answers(result: &ToolResult, call: &ToolCall) -> bool {
@@ -309,13 +342,19 @@ pub struct Summary {
     pub updated: i64,
     /// Waiting also when a subagent of it waits.
     pub state: State,
+    /// What it is at while it works, or the tool it waits to be allowed.
+    pub doing: Option<String>,
+    pub model: String,
+    pub effort: Option<Effort>,
+    pub bypass: bool,
     pub scan: bool,
     /// Whether its last question was the scan itself, and not one put to it later.
     pub scanning: bool,
     /// How many findings it has, and the worst of them.
     pub findings: usize,
     pub worst: Option<Severity>,
-    pub failed: bool,
+    /// Why the last question has no answer.
+    pub error: Option<String>,
 }
 
 /// A subagent at work for a chat, or done with it.
@@ -379,19 +418,24 @@ impl Chats {
     /// The latest first, without those of subagents.
     pub fn list(&self) -> Vec<Summary> {
         let chats = self.chats.lock();
-        let waited_for: HashSet<&str> = chats.iter().filter(|c| c.question.is_some()).filter_map(|c| Some(c.errand.as_ref()?.of.as_str())).collect();
-        let summary = |c: &Chat| Summary {
+        let helpers: Vec<&Chat> = chats.iter().filter(|c| c.errand.is_some() && c.stop.is_some()).collect();
+        let of = |c: &Chat| helpers.iter().copied().filter(|h| h.errand.as_ref().is_some_and(|errand| errand.of == c.id)).collect::<Vec<_>>();
+        let summary = |c: &Chat, helpers: &[&Chat]| Summary {
             id: c.id.clone(),
             title: c.title.clone(),
             updated: c.updated,
-            state: if waited_for.contains(c.id.as_str()) { State::Waiting } else { c.state() },
+            state: if helpers.iter().any(|h| h.question.is_some()) { State::Waiting } else { c.state() },
+            doing: c.doing(helpers),
+            model: c.model.clone(),
+            effort: c.effort,
+            bypass: c.bypass,
             scan: c.scan,
             scanning: c.running.is_some(),
             findings: c.findings.len(),
             worst: c.findings.iter().map(|f| f.severity).min(),
-            failed: c.error.is_some(),
+            error: c.error.clone(),
         };
-        let mut all: Vec<_> = chats.iter().filter(|c| c.errand.is_none()).map(summary).collect();
+        let mut all: Vec<_> = chats.iter().filter(|c| c.errand.is_none()).map(|c| summary(c, &of(c))).collect();
         all.sort_by_key(|c| std::cmp::Reverse(c.updated));
         all
     }
@@ -530,6 +574,56 @@ impl Chats {
         }
     }
 
+    /// Put the question of the user's with this number, from 0, to `model` once more: as it was, or with other words and
+    /// more attached. Its answer and all that was said after it go; the trace and the findings stay.
+    pub fn rerun(self: &Arc<Self>, id: &str, question: usize, model: &str, edited: Option<(&[Attachment], &str)>) {
+        let cut = self.edit(id, |c| {
+            if c.stop.is_some() {
+                return None;
+            }
+            let questions: Vec<usize> = c.history.messages.iter().enumerate().filter(|(_, m)| is_question(m)).map(|(i, _)| i).collect();
+            let at = *questions.get(question)?;
+            // Only the scan itself may do unasked what a scan may.
+            if question + 1 < questions.len() || edited.is_some() {
+                c.running = None;
+            }
+            c.refused = c.refused.filter(|before| *before == at && edited.is_none());
+            c.model = model.into();
+            c.history.messages.truncate(at + 1);
+            // Notes made later know of what is gone.
+            c.history.summary.take_if(|(from, _)| *from > at);
+            let left: usize = c.history.messages.iter().map(|m| serde_json::to_vec(m).map_or(0, |json| json.len())).sum();
+            c.history.used = c.history.used.min(left as u64 / 3);
+            if let (Some((attached, text)), Message::User { content }) = (edited, Arc::make_mut(&mut c.history.messages[at])) {
+                // What it said is its last text, and any other that is nothing attached.
+                let said = content.iter().rposition(|part| matches!(part, UserContent::Text(_)));
+                let kept = content.iter().enumerate().filter(|(i, part)| !matches!(part, UserContent::Text(t) if Some(*i) == said || Attachment::read(t.text()).is_none()));
+                let kept: Vec<UserContent> = kept.map(|(_, part)| part.clone()).collect();
+                *content = kept.into_iter().chain(attached.iter().map(Attachment::written).chain([text.to_string()]).map(UserContent::text)).collect();
+            }
+            for step in &mut c.trace {
+                if let Did::Called { place, .. } = &mut step.did
+                    && place.0 > at
+                {
+                    place.0 = GONE;
+                }
+            }
+            Some(at)
+        });
+        let Some(at) = cut.flatten() else { return };
+        for chat in self.chats.lock().iter_mut() {
+            if let Some(errand) = chat.errand.as_mut().filter(|errand| errand.of == id && errand.place.0 > at) {
+                errand.place.0 = GONE;
+            }
+        }
+        self.start(id);
+    }
+
+    /// How long the model of the chat `id` is to think from the next question on.
+    pub fn set_effort(&self, id: &str, effort: Option<Effort>) {
+        self.edit(id, |c| c.effort = effort);
+    }
+
     fn start(self: &Arc<Self>, id: &str) {
         let stop = Arc::new(AtomicBool::new(false));
         let Some(ctx) = self.ctx.upgrade() else { return };
@@ -540,7 +634,7 @@ impl Chats {
             // A question that was declined stays so until something is said to it.
             let declined = c.refused.take().map(|_| c.history.messages.len());
             // The question is the last message of the user's own; what follows it is the model's doing.
-            let question = c.history.messages.iter().rposition(|m| matches!(&**m, Message::User { content } if content.iter().any(|p| matches!(p, UserContent::Text(_)))));
+            let question = c.history.messages.iter().rposition(|m| is_question(m));
             (c.model.clone(), question.unwrap_or(0), declined, c.running.clone())
         });
         let Some((model, question, declined, scan)) = asked else { return };
@@ -675,11 +769,11 @@ impl Chats {
                             _ => true,
                         });
                         if chat.error.is_none() && (unanswered || !chat.partial.is_empty()) {
-                            chat.error = Some("The suite was closed before the answer was finished.".into());
+                            chat.error = Some(format!("{} before the answer was finished.", turn::CLOSED));
                         }
                         if !chat.partial.is_empty() {
                             let said = AssistantContent::text(std::mem::take(&mut chat.partial));
-                            chat.history.messages.push(Arc::new(Message::Assistant(AssistantMessage::aborted(None, vec![said], "The suite was closed"))));
+                            chat.history.messages.push(Arc::new(Message::Assistant(AssistantMessage::aborted(None, vec![said], turn::CLOSED))));
                         }
                         chats.push(chat);
                     }
@@ -738,6 +832,10 @@ impl Guest<'_> {
 
     pub(super) fn history(&self) -> History {
         self.chats.with(self.id, |c| c.history.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn effort(&self) -> Option<Effort> {
+        self.chats.with(self.id, |c| c.effort).flatten()
     }
 
     pub(super) fn on(&self, event: Event) {
@@ -857,9 +955,11 @@ impl Guest<'_> {
             return Err(format!("No question may start more than {MAX_HELPERS} subagents. Do the rest yourself."));
         }
         let model = helper.model.clone().or_else(|| config::get().subagent_model.clone()).or_else(|| self.chats.with(self.id, |c| c.model.clone()));
+        let effort = self.effort();
         let chat = Chat {
             errand: Some(Errand { of: self.id.into(), place, agent: helper.name.clone() }),
             model: model.unwrap_or_default(),
+            effort,
             history: History { messages: vec![Arc::new(Message::user(task))], ..Default::default() },
             stop: Some(self.stop.clone()),
             ..Chat::new(title)

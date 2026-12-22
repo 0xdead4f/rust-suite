@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
@@ -13,17 +13,20 @@ use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rustsuite_core::agent::chats::{Attachment, Line, State, Summary};
+use rustsuite_core::agent::chats::{Attachment, Chats, Line, State, Summary};
 use rustsuite_core::agent::config;
 use rustsuite_core::agent::mcp_client::written_out;
+use rustsuite_core::agent::model;
 use rustsuite_core::agent::skills::Skill;
+use rustsuite_core::agent::turn::{CLOSED, PAUSED, STOPPED};
+use rustsuite_ui::glyphs::{self, IconButton};
 use rustsuite_ui::theme::palette;
 use rustsuite_ui::ui::{self, DialogKind, OptionDialog, UiFont as _};
-use rustsuite_ui::{bridge, empty_state, glyphs, shell};
+use rustsuite_ui::{bridge, empty_state, shell};
 
 use crate::{Agent, NAME};
 use conversation::Shown;
-use input::Models;
+use input::{Editing, Models};
 
 mod browser;
 mod conversation;
@@ -43,6 +46,8 @@ const ABOUT: &str = "An assistant that reads the traffic of this project, tests 
 pub struct Chat {
     agent: Arc<Agent>,
     list: Vec<Summary>,
+    /// The chats that came to rest while nobody looked.
+    unseen: HashSet<String>,
     search: Entity<InputState>,
     /// The chats the search left, while there is one.
     found: Option<HashSet<String>>,
@@ -60,6 +65,8 @@ pub struct Chat {
     findings: Option<Vec<findings::Found>>,
     input: Entity<TextareaState>,
     attached: Vec<Attachment>,
+    /// The question in the input, when it is one that was put before.
+    editing: Option<Editing>,
     /// What the next question goes to.
     model: String,
     models: Entity<SelectState<Models>>,
@@ -75,6 +82,8 @@ pub struct Chat {
     /// Whether the providers and skills were read since the window last came to the front.
     looked: bool,
     looking: Task<()>,
+    /// Draws the times in the list anew.
+    ticking: Task<()>,
     pages: browser::Pages,
 }
 
@@ -120,6 +129,7 @@ impl Chat {
         agent.scans.connect(bridge::connect_in(window, cx, |v, _, window, cx| v.take_scan(window, cx)));
         Chat {
             list: agent.chats.list(),
+            unseen: HashSet::new(),
             search,
             found: None,
             searching: Task::ready(()),
@@ -132,6 +142,7 @@ impl Chat {
             findings: None,
             input,
             attached: Vec::new(),
+            editing: None,
             model: config::get().model.clone(),
             models,
             ready: None,
@@ -141,6 +152,7 @@ impl Chat {
             skill: None,
             looked: false,
             looking: Task::ready(()),
+            ticking: Task::ready(()),
             pages: browser::Pages::new(window, cx),
             agent,
         }
@@ -156,7 +168,9 @@ impl Chat {
         self.read_findings(cx);
         if all {
             // What is attached was the former project's.
+            self.leave_edit(window, cx);
             self.attached.clear();
+            self.unseen.clear();
             self.projects += 1;
             self.pages.leave();
             self.show(None, window, cx);
@@ -164,8 +178,18 @@ impl Chat {
             self.refresh(window, cx);
         }
         if !all {
-            for scan in Self::ended(&known, &self.list) {
-                self.scan_over(&scan, window, cx);
+            for chat in Self::ended(&known, &self.list) {
+                if self.open.as_ref() == Some(&chat.id) && shell::selected_tool(cx) == NAME && window.is_window_active() {
+                    continue;
+                }
+                // Whoever has stopped it knows.
+                if chat.error.as_deref() != Some(STOPPED) {
+                    self.unseen.insert(chat.id.clone());
+                    shell::badge_tool(NAME, cx);
+                }
+                if chat.scanning {
+                    self.scan_over(&chat, window, cx);
+                }
             }
         }
         let ids = |list: &[Summary]| list.iter().map(|c| c.id.clone()).collect::<HashSet<_>>();
@@ -177,6 +201,7 @@ impl Chat {
 
     /// Put the chat `id` on show, or a new one.
     fn show(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_edit(window, cx);
         let model = id.as_deref().and_then(|id| self.agent.chats.with(id, |c| c.model.clone())).filter(|m| !m.is_empty());
         self.model = model.unwrap_or_else(|| config::get().model.clone());
         self.models.update(cx, |m, cx| m.set_selected_value(&self.model.clone().into(), window, cx));
@@ -234,23 +259,22 @@ impl Chat {
         // The work of a subagent is shown under the chat it is for.
         let shown = self.shown.errand.as_ref().map(|errand| &errand.of).or(self.open.as_ref()).cloned();
         let row = |c: Summary| {
-            let open = shown.as_ref() == Some(&c.id);
-            let menu = chat_menu(&self.agent, &c);
+            let (open, unseen) = (shown.as_ref() == Some(&c.id), self.unseen.contains(&c.id));
+            let used = self.browsing(&c.id);
+            let menu = chat_menu(cx.entity().downgrade(), &self.agent, &c, used.is_some());
+            let (tip, state) = (details(&c, used.as_ref()), status(&c, unseen, used.as_ref().is_some_and(|used| used.asks)));
             let id = SharedString::from(c.id);
-            let state = match c.state {
-                State::Working => div().child(ui::text("Working")),
-                State::Waiting => div().bold_font().text_color(p.text).child(ui::text("Waiting for you")),
-                State::Idle if c.failed => div().child(ui::text("Not finished")),
-                State::Idle => div().child(ui::text(ago(c.updated))),
-            };
             let found = c.worst.map(|worst| {
                 let count = if c.findings == 1 { "1 finding".into() } else { format!("{} findings", c.findings) };
-                div().min_w_0().truncate().text_color(findings::color(worst)).child(ui::text(count))
+                div().flex_none().text_color(findings::color(worst)).child(ui::text(count))
             });
-            let kind = c.scan.then(|| div().child(ui::text("Scan")));
-            let about = kind.into_iter().chain([state]).chain(found).enumerate().map(|(i, part)| {
+            let kind = c.scan.then(|| div().flex_none().child(ui::text("Scan")));
+            // What it is at may be long, and is cut off first.
+            let (state, doing) = state;
+            let about = kind.into_iter().chain(state).chain(found).map(|part| (part, false)).chain(doing.map(|part| (part, true)));
+            let about = about.enumerate().map(|(i, (part, cut))| {
                 let dot = (i > 0).then(|| div().flex_none().child(ui::text("·")));
-                div().flex().min_w_0().gap(px(4.)).children(dot).child(part)
+                div().flex().when(cut, |d| d.min_w_0()).when(!cut, |d| d.flex_none()).gap(px(4.)).children(dot).child(part)
             });
             let mark = if c.state == State::Working {
                 folds::busy().into_any_element()
@@ -258,18 +282,28 @@ impl Chat {
                 let mark = if c.scan { glyphs::search } else { glyphs::sparkle };
                 mark(14., if c.state == State::Waiting { p.accent } else { p.muted }).into_any_element()
             };
+            let pages = used.map(|used| {
+                let (to, tip) = (id.to_string(), format!("Show the browser: {}", used.told()));
+                let show = cx.listener(move |v, _: &ClickEvent, window, cx| {
+                    // The row under it would do the same without the browser.
+                    cx.stop_propagation();
+                    v.show_pages(to.clone(), window, cx);
+                });
+                let glyph = browser::glyph(if used.driven || used.asks { p.accent } else { p.muted });
+                IconButton::new((ElementId::from(id.clone()), "pages"), glyph).tip(tip.clone()).on_click(show).role(Role::Button).aria_label(tip)
+            });
             let to = id.to_string();
             let row = ui::tab_stop(div().id(id.clone()), true, true)
                 .role(Role::ListItem)
                 .aria_selected(open)
                 .on_click(cx.listener(move |v, _, window, cx| v.show(Some(to.clone()), window, cx)));
-            let text = div()
+            let text = ui::tooltip(div().id((ElementId::from(id.clone()), "about")), tip)
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().child(ui::text(c.title)))
-                .child(div().flex().min_w_0().gap(px(4.)).text_color(p.muted).children(about));
+                .child(div().truncate().when(unseen, |d| d.bold_font()).child(ui::text(c.title)))
+                .child(div().flex().min_w_0().overflow_hidden().gap(px(4.)).text_color(p.muted).children(about));
             ui::observed(row, None, true, window, cx)
                 .flex()
                 .items_center()
@@ -285,7 +319,8 @@ impl Chat {
                 .when(open, |d| d.bg(p.accent_light))
                 .child(div().flex_none().w(px(16.)).flex().justify_center().child(mark))
                 .child(text)
-                .child(glyphs::menu_button((ElementId::from(id), "menu"), "Rename or delete", menu.clone()))
+                .children(pages)
+                .child(glyphs::menu_button((ElementId::from(id), "menu"), "More", menu.clone()))
                 .context_menu(menu)
                 .into_any_element()
         };
@@ -329,7 +364,7 @@ impl Chat {
     }
 
     /// What is over the conversation.
-    fn bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let (crowded, _) = self.crowded(window);
         let hidden = self.list_hidden || crowded;
@@ -338,11 +373,12 @@ impl Chat {
             Some(errand) => self.shown.card.is_some().then_some(&errand.of),
             None => self.open.as_ref(),
         };
-        let waits = hidden && self.list.iter().any(|c| c.state == State::Waiting && shown != Some(&c.id));
-        let (color, tip) = match (hidden, waits) {
-            (false, _) => (p.icon, "Hide the chats"),
-            (true, false) => (p.icon, "Show the chats"),
-            (true, true) => (p.accent, "Show the chats, one waits for you"),
+        let waits = self.list.iter().any(|c| c.state == State::Waiting && shown != Some(&c.id));
+        let (color, tip) = match hidden {
+            false => (p.icon, "Hide the chats"),
+            true if waits => (p.accent, "Show the chats, one waits for you"),
+            true if !self.unseen.is_empty() => (p.accent, "Show the chats, one has a new answer"),
+            true => (p.icon, "Show the chats"),
         };
         let toggle = ui::act(cx, move |v: &mut Self, window, cx| {
             v.list_hidden = !hidden;
@@ -370,6 +406,11 @@ impl Chat {
             let tip = if all { "Show every step" } else { "Fold the steps away" };
             glyphs::button("agent-fold", glyphs::fold(p.icon, !all, 1.5), tip, ui::act(cx, move |v: &mut Self, _, cx| v.unfold(all, cx))).role(Role::Button).aria_label(tip)
         });
+        // Where there is little room it goes to the title: the menu in the list copies the chat too.
+        let copy = self.open.clone().filter(|_| !crowded).map(|id| {
+            let chats = self.agent.chats.clone();
+            conversation::copy_button("agent-copy-chat", "Copy the chat as Markdown", move || markdown(&chats, &id), window, cx)
+        });
         div()
             .flex_none()
             .flex()
@@ -386,6 +427,7 @@ impl Chat {
             .child(div().flex_1())
             .children(self.findings_buttons(cx))
             .children(fold)
+            .children(copy)
             .children(views)
             .when(self.findings.is_none(), |d| d.child(self.browser_button(cx)))
             .when(hidden, |d| d.child(glyphs::button("agent-new", glyphs::plus(16., p.icon), "New chat", ui::act(cx, Self::start))))
@@ -432,6 +474,14 @@ impl Render for Chat {
             self.look(window, cx);
         }
         self.hear_browser(window, cx);
+        if let Some(open) = self.open.as_ref().filter(|_| window.is_window_active()) {
+            self.unseen.remove(open);
+        }
+        let wait = Duration::from_secs(if self.list.iter().any(|c| c.state != State::Idle) { 1 } else { 30 });
+        self.ticking = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        });
         let main = self.main(window, cx);
         let (no_list, no_talk) = self.crowded(window);
         let main = match self.browser_panel(window, cx) {
@@ -453,10 +503,23 @@ impl Render for Chat {
     }
 }
 
-/// How long ago `at` was, in milliseconds since 1970.
+/// How many milliseconds have gone by since `at`, which counts them from 1970.
+fn since(at: i64) -> i64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64 - at
+}
+
+/// For how long something has gone on that began at `at`.
+fn elapsed(at: i64) -> String {
+    match since(at).max(0) / 1000 {
+        s @ ..60 => format!("{s} s"),
+        s @ 60..3600 => format!("{} min", s / 60),
+        s => format!("{} h {} min", s / 3600, s / 60 % 60),
+    }
+}
+
+/// How long ago `at` was.
 fn ago(at: i64) -> String {
-    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
-    match (now - at) / 60_000 {
+    match since(at) / 60_000 {
         ..1 => "Just now".into(),
         n @ 1..60 => format!("{n} min ago"),
         n @ 60..1440 => format!("{} h ago", n / 60),
@@ -464,8 +527,54 @@ fn ago(at: i64) -> String {
     }
 }
 
-/// What can be done with a chat in the list.
-fn chat_menu(agent: &Arc<Agent>, c: &Summary) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static {
+/// How the last answer of a chat ended that has none.
+fn outcome(error: &str) -> (&'static str, Hsla) {
+    let p = palette();
+    match error {
+        STOPPED => ("Stopped", p.muted),
+        e if e.starts_with(PAUSED) => ("Paused", p.text),
+        e if e.starts_with(CLOSED) => ("Not finished", p.muted),
+        _ => ("Failed", p.error_red),
+    }
+}
+
+/// How a chat is, for its row in the list, and what it does right now. `asks` says that it waits for the user in the browser.
+fn status(c: &Summary, unseen: bool, asks: bool) -> (Vec<Div>, Option<Div>) {
+    let p = palette();
+    let word = |text: String| div().flex_none().child(ui::text(text));
+    let state = match (c.state, &c.error) {
+        (State::Working, _) if asks => return (vec![word("Needs you in the browser".into()).bold_font().text_color(p.accent)], None),
+        (State::Working, _) => vec![word("Running".into()).text_color(p.ok), word(elapsed(c.updated))],
+        (State::Waiting, _) => vec![word("Waiting for you".into()).bold_font().text_color(p.text)],
+        (State::Idle, Some(e)) => {
+            let (text, color) = outcome(e);
+            vec![word(text.into()).text_color(color), word(ago(c.updated))]
+        }
+        (State::Idle, None) if unseen => vec![word("New answer".into()).text_color(p.accent), word(ago(c.updated))],
+        (State::Idle, None) => vec![word(ago(c.updated))],
+    };
+    (state, c.doing.as_ref().map(|doing| div().min_w_0().truncate().child(ui::text(written_out(doing)))))
+}
+
+/// What the row of a chat has no room for.
+fn details(c: &Summary, used: Option<&browser::Browsing>) -> String {
+    let effort = c.effort.map_or(String::new(), |effort| format!(", effort {}", effort.as_str()));
+    let mut lines = vec![written_out(&c.title)];
+    lines.extend(c.error.as_ref().map(|e| conversation::first_line(e, 120)));
+    lines.extend((!c.model.is_empty()).then(|| format!("{}{effort}", model::name(&c.model))));
+    lines.extend(used.map(|used| format!("Browser: {}", used.told())));
+    lines.extend(c.bypass.then(|| "Bypass Permission is on".to_string()));
+    lines.join("\n")
+}
+
+/// The chat `id` as Markdown.
+fn markdown(chats: &Chats, id: &str) -> String {
+    let read = chats.with(id, |c| (c.title.clone(), c.history.clone()));
+    read.map(|(title, history)| conversation::as_markdown(&title, history.lines())).unwrap_or_default()
+}
+
+/// What can be done with a chat in the list; `browses` says whether it has pages open.
+fn chat_menu(view: WeakEntity<Chat>, agent: &Arc<Agent>, c: &Summary, browses: bool) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static {
     let (agent, id, title, busy) = (agent.clone(), c.id.clone(), c.title.clone(), c.state != State::Idle);
     let findings = match c.findings {
         0 => "",
@@ -475,6 +584,13 @@ fn chat_menu(agent: &Arc<Agent>, c: &Summary) -> impl Fn(PopupMenu, &mut Window,
     move |menu, _, _| {
         let (stopped, renamed, deleted) = ((agent.clone(), id.clone()), (agent.clone(), id.clone(), title.clone()), (agent.clone(), id.clone(), title.clone()));
         let menu = if busy { menu.item(PopupMenuItem::new("Stop").on_click(move |_, _, _| stopped.0.chats.stop(&stopped.1))) } else { menu };
+        let (copied, (view, browsed)) = ((agent.clone(), id.clone()), (view.clone(), id.clone()));
+        let menu =
+            menu.item(PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(markdown(&copied.0.chats, &copied.1)))));
+        let close = PopupMenuItem::new("Close its browser pages").on_click(move |_, _, cx| {
+            view.read_with(cx, |v, _| v.close_pages(&browsed)).ok();
+        });
+        let menu = if browses { menu.item(close) } else { menu };
         menu.item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
             let (agent, id, title) = renamed.clone();
             ui::input_dialog_with(window, cx, "Rename chat", "Title:", &title, move |title, _, _| {

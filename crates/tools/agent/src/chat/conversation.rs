@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{SelectableText, TestTextExt as _};
+use gpui_kit::base::{SelectableText, TestTextExt as _, spring};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -13,14 +14,14 @@ use gpui_kit::*;
 use rustsuite_core::agent::chats::{self, Errand, Helper, Line, Reply, State};
 use rustsuite_core::agent::mcp_client::written_out;
 use rustsuite_core::agent::turn::{History, STOPPED};
-use rustsuite_core::agent::{clip, model, subagents};
-use rustsuite_ui::glyphs;
+use rustsuite_core::agent::{clip, markdown_text, model, subagents};
+use rustsuite_ui::glyphs::{self, IconButton};
 use rustsuite_ui::theme::{RADIUS, palette};
 use rustsuite_ui::ui::{self, OptionDialog, UiFont as _};
 use serde_json::Value;
 
 use super::trace::Traced;
-use super::{Chat, findings, folds};
+use super::{Chat, elapsed, findings, folds};
 
 /// A longer line is hard to read.
 const WIDTH: f32 = 900.;
@@ -31,6 +32,8 @@ pub(super) const MAX_TELLING: usize = 200;
 const MAX_MEANT: usize = 40_000;
 /// A click so soon after the card came was aimed at what was there before it.
 const UNSEEN: Duration = Duration::from_millis(500);
+/// For how long a copy button shows that it did.
+const COPIED: Duration = Duration::from_millis(1500);
 
 /// The open chat as it was last read.
 pub struct Shown {
@@ -49,6 +52,8 @@ pub struct Shown {
     writing: Option<Entity<TextViewState>>,
     pub state: State,
     thinking: bool,
+    /// When the question was put, or the answer over, in milliseconds since 1970.
+    since: i64,
     error: Option<String>,
     pub card: Option<chats::Question>,
     /// Whose question that is: the id of the chat, and the title if it is a subagent's.
@@ -72,6 +77,11 @@ pub struct Row {
 }
 
 impl Row {
+    /// Whether it is a question of the user's.
+    pub(super) fn asks(&self) -> bool {
+        matches!(self.lines[0], Line::User { .. })
+    }
+
     /// What is drawn as Markdown, once it shows.
     fn markdown(&self) -> Option<String> {
         match &self.lines[0] {
@@ -99,6 +109,7 @@ impl Shown {
             writing: None,
             state: State::Idle,
             thinking: false,
+            since: 0,
             error: None,
             card: None,
             asker: Default::default(),
@@ -153,6 +164,7 @@ impl Chat {
             shown.errand.clone_from(&c.errand);
             shown.state = c.state();
             shown.thinking = c.thinking;
+            shown.since = c.updated;
             shown.error.clone_from(&c.error);
             shown.usage = usage(c);
             ((!shown.is_of(&c.history)).then(|| c.history.clone()), c.partial.clone())
@@ -182,8 +194,14 @@ impl Chat {
             shown.writing.get_or_insert_with(|| cx.new(|cx| TextViewState::markdown("", cx))).update(cx, |view, cx| view.set_text(&partial, cx));
         }
         shown.partial = partial;
-        shown.scroller.update(cx, |s, cx| s.remeasure_items(s.item_count() - 1..s.item_count(), cx));
+        // The last answer has buttons under it once it is over.
+        shown.scroller.update(cx, |s, cx| s.remeasure_items(s.item_count().saturating_sub(2)..s.item_count(), cx));
         cx.notify();
+    }
+
+    /// Which question of the user's row `i` is, or belongs to, from 0.
+    pub(super) fn asked(&self, i: usize) -> Option<usize> {
+        self.shown.rows.iter().take(i + 1).filter(|row| row.asks()).count().checked_sub(1)
     }
 
     /// List the steps of every row, or fold them all away.
@@ -213,8 +231,24 @@ impl Chat {
             row.text = Some(cx.new(|cx| TextViewState::markdown(&text, cx)));
         }
         let row = &self.shown.rows[i];
+        // A subagent is asked by its chat, and none can be asked while it is at work.
+        let nth = if self.shown.state == State::Idle && self.shown.errand.is_none() { self.asked(i) } else { None };
         match &row.lines[0] {
-            Line::Agent(_) => part.children(row.text.as_ref().map(markdown)),
+            Line::Agent(text) => {
+                let said = row.text.as_ref().map(markdown);
+                let next = self.shown.rows.get(i + 1);
+                // What it says between its steps is not its answer yet.
+                if !next.map_or(self.shown.state == State::Idle, Row::asks) {
+                    return part.children(said);
+                }
+                let text = text.clone();
+                let copy = copy_button(("agent-copy-answer", i), "Copy the answer", move || markdown_text::tame(&text), window, cx);
+                let again = nth.map(|nth| {
+                    act_button(("agent-rerun-answer", i), glyphs::restore, "Rerun, for another answer", ui::act(cx, move |v: &mut Self, window, cx| v.rerun(nth, window, cx)))
+                });
+                let (acts, over) = acts(i, next.is_none(), std::iter::once(copy).chain(again), window, cx);
+                part.child(div().id(("agent-said", i)).on_hover(over).w_full().flex().flex_col().gap(px(2.)).children(said).child(acts.ml(px(-5.))))
+            }
             Line::User { attached, text } => {
                 let chips = attached.iter().enumerate().map(|(n, a)| {
                     let id = (ElementId::from(("agent-attached", i)), n.to_string());
@@ -228,11 +262,21 @@ impl Chat {
                     .enumerate()
                     .filter_map(|(n, a)| {
                         let id = ElementId::from((ElementId::from(("agent-attachment", i)), n.to_string()));
-                        folds::reveal((id.clone(), "shown").into(), row.open.contains(&n), window, cx, |_, cx| div().child(boxed(id, &a.text, cx)))
+                        folds::reveal((id.clone(), "shown").into(), row.open.contains(&n), window, cx, |window, cx| div().child(boxed(id, &a.text, window, cx)))
                     })
                     .collect();
-                let said = div().max_w(relative(0.85)).min_w_0().flex().flex_col().gap(px(6.)).px(px(12.)).py(px(8.)).rounded(px(10.)).bg(p.surface);
-                part.items_end().child(said.when(!shown.is_empty(), |d| d.w_full()).children(chips).children(shown).child(plain(("agent-asked", i), written_out(text))))
+                let edited = self.editing.is_some() && self.editing.as_ref().map(|e| e.nth) == nth;
+                let said = div().max_w(relative(0.85)).min_w_0().flex().flex_col().gap(px(6.)).px(px(12.)).py(px(8.)).rounded(px(10.));
+                let said = said.bg(if edited { p.accent_light } else { p.surface }).when(!shown.is_empty(), |d| d.w_full());
+                let said = said.children(chips).children(shown).child(plain(("agent-asked", i), written_out(text)));
+                let text = text.clone();
+                let copy = copy_button(("agent-copy-question", i), "Copy the question", move || text.clone(), window, cx);
+                let more = nth.map(|nth| {
+                    let edit = act_button(("agent-edit", i), glyphs::pencil, "Edit the question", ui::act(cx, move |v: &mut Self, window, cx| v.edit(i, window, cx)));
+                    [edit, act_button(("agent-rerun", i), glyphs::restore, "Rerun the question", ui::act(cx, move |v: &mut Self, window, cx| v.rerun(nth, window, cx)))]
+                });
+                let (acts, over) = acts(i, edited, std::iter::once(copy).chain(more.into_iter().flatten()), window, cx);
+                part.child(div().id(("agent-said", i)).on_hover(over).w_full().flex().items_end().justify_end().gap(px(4.)).child(acts.mb(px(6.))).child(said))
             }
             Line::Call { tool, .. } if tool == subagents::TOOL => part.child(self.subagent(i, row, window, cx)),
             line => match folds::finding(line) {
@@ -250,7 +294,8 @@ impl Chat {
             State::Waiting => Some(div().bold_font().child(ui::text("Waiting for you"))),
             State::Working if *thinking || (partial.is_empty() && !self.shown.busy()) => {
                 let text = if *thinking { "Thinking..." } else { "Working..." };
-                Some(div().flex().items_center().gap(px(8.)).child(folds::busy()).child(folds::doing("agent-doing", text)))
+                let time = div().flex_none().text_color(p.muted).child(ui::text(elapsed(self.shown.since)));
+                Some(div().flex().items_center().gap(px(8.)).child(folds::busy()).child(time).child(folds::doing("agent-doing", text)))
             }
             State::Working => None,
         };
@@ -357,9 +402,10 @@ pub(super) fn markdown(view: &Entity<TextViewState>) -> TextView {
     TextView::new(view)
         .selectable(true)
         .image_source(|_| Arc::new(Image::empty()).into())
-        .code_block_actions(|code, _, _| {
+        .code_block_actions(|code, window, cx| {
             let code = code.code();
-            glyphs::button("agent-copy", glyphs::copy(14., palette().icon), "Copy", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(code.to_string())))
+            // What the button keeps is not kept apart by block.
+            copy_button((ElementId::from("agent-copy"), code.clone()), "Copy", move || code.to_string(), window, cx)
         })
         .on_link_click(|url, _, window, cx| {
             if !["https://", "http://"].iter().any(|scheme| url.starts_with(scheme)) {
@@ -390,10 +436,93 @@ fn plain(id: impl Into<ElementId>, text: String) -> impl IntoElement {
     div().id(id).role(Role::Paragraph).aria_label(text.clone()).child(SelectableText::new("text", text.clone()).test_text(text))
 }
 
-/// The text of a site or another program, whole, in a box that scrolls.
-pub(super) fn boxed(id: impl Into<ElementId>, text: &str, cx: &App) -> AnyElement {
-    let text = if text.is_empty() { "Nothing".into() } else { written_out(text) };
-    scrolling(id, BOX, div().mono_font(cx).child(plain("text", text)))
+/// The text of a site or another program, whole, in a box that scrolls. It is copied as it is shown.
+pub(super) fn boxed(id: impl Into<ElementId>, text: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = id.into();
+    if text.is_empty() {
+        return scrolling(id, BOX, ui::text("Nothing"));
+    }
+    let text = written_out(text);
+    let copied = text.clone();
+    let copy = copy_button((id.clone(), "copy"), "Copy", move || copied.clone(), window, cx);
+    // Beside the scrollbar.
+    let copy = div().absolute().top(px(3.)).right(px(14.)).rounded(px(RADIUS)).bg(palette().content).child(copy);
+    div().relative().child(scrolling(id, BOX, div().mono_font(cx).child(plain("text", text)))).child(copy).into_any_element()
+}
+
+/// A button that copies what `text` gives once it is clicked, and shows for a while that it did.
+pub(super) fn copy_button(id: impl Into<ElementId>, tip: &'static str, text: impl Fn() -> String + 'static, window: &mut Window, cx: &mut App) -> IconButton {
+    let id = id.into();
+    let copied = window.use_keyed_state((id.clone(), "copied"), cx, |_, _| None::<Task<()>>);
+    let (tip, glyph) = if copied.read(cx).is_some() { ("Copied", glyphs::tick(14., palette().ok)) } else { (tip, glyphs::copy(14., palette().icon)) };
+    let copy = move |_: &mut Window, cx: &mut App| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text()));
+        copied.update(cx, |shown, cx| {
+            *shown = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(COPIED).await;
+                this.update(cx, |shown, cx| {
+                    *shown = None;
+                    cx.notify();
+                })
+                .ok();
+            }));
+            cx.notify();
+        });
+    };
+    glyphs::button(id, glyph, tip, copy).role(Role::Button).aria_label(tip)
+}
+
+fn act_button(id: impl Into<ElementId>, glyph: fn(f32, Hsla) -> glyphs::Glyph, tip: &'static str, act: impl Fn(&mut Window, &mut App) + 'static) -> IconButton {
+    glyphs::button(id, glyph(14., palette().icon), tip, act).role(Role::Button).aria_label(tip)
+}
+
+/// The `buttons` for what is said in row `i`, and what tells them that the mouse is over it: unless they are `always` in
+/// sight, they come into it then, or once the keyboard is in them.
+fn acts(
+    i: usize,
+    always: bool,
+    buttons: impl IntoIterator<Item = IconButton>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, impl Fn(&bool, &mut Window, &mut App) + 'static) {
+    let id = |name: &'static str| ElementId::from((ElementId::from(("agent-acts", i)), name));
+    let over = window.use_keyed_state(id("over"), cx, |_, _| false);
+    let focus = window.use_keyed_state(id("focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let on = always || *over.read(cx) || focus.contains_focused(window, cx);
+    let seen = spring(id("seen"), if on { 1.0f32 } else { 0. }, cx.theme().motion_tokens().spring_control, window, cx).clamp(0., 1.);
+    let row = div().id(("agent-acts", i)).track_focus(&focus).on_any_mouse_down(|_, window, _| window.prevent_default());
+    let hovered = move |now: &bool, _: &mut Window, cx: &mut App| {
+        over.update(cx, |over, cx| {
+            *over = *now;
+            cx.notify();
+        });
+    };
+    (row.flex_none().flex().opacity(seen).children(buttons), hovered)
+}
+
+/// The chat to be read elsewhere: what was said, and which tools were used in between.
+pub(super) fn as_markdown(title: &str, lines: Vec<Line>) -> String {
+    let (mut text, mut speaker) = (format!("# {title}\n"), "");
+    for row in folds::rows(lines) {
+        let said = match &row[0] {
+            Line::User { attached, text } => attached.iter().map(|a| format!("Attached: {}\n\n", a.label)).chain([text.clone()]).collect(),
+            Line::Agent(text) => text.clone(),
+            line => match folds::finding(line) {
+                Some(f) => format!("### {}\n\n{}", findings::label(&f), findings::text(&f)),
+                None => match folds::tally(row.iter().filter_map(|line| if let Line::Call { tool, .. } = line { Some(tool.as_str()) } else { None })) {
+                    tools if tools.is_empty() => continue,
+                    tools => format!("Tools used: {tools}"),
+                },
+            },
+        };
+        let who = if matches!(row[0], Line::User { .. }) { "You" } else { "Agent" };
+        if std::mem::replace(&mut speaker, who) != who || who == "You" {
+            text.push_str(&format!("\n## {who}\n"));
+        }
+        text.push_str(&format!("\n{}\n", said.trim()));
+    }
+    // What a site wrote may be in it, and any viewer may open it.
+    markdown_text::tame(&text)
 }
 
 pub(super) fn scrolling(id: impl Into<ElementId>, most: f32, child: impl IntoElement) -> AnyElement {

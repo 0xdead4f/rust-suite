@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use rustsuite_core::agent::chats::{Attachment, Chat, Chats, Line, Reply, State};
-use rustsuite_core::agent::config::{self, Format, Mode, ProviderSettings};
+use rustsuite_core::agent::config::{self, Effort, Format, Mode, ProviderSettings};
 use rustsuite_core::agent::mcp::McpServer;
 use rustsuite_core::agent::tools::{self, Run};
 use rustsuite_core::agent::trace::{self, Did, How};
@@ -298,6 +298,12 @@ fn chats(ctx: &Arc<SuiteContext>, send: &Value) {
         reply(50, &[], "refusal"),
         reply(50, &says("Noted."), "end_turn"),
         reply(50, &says("Hello."), "end_turn"),
+        // One question put three times.
+        reply(100, &calls, "tool_use"),
+        reply(100, &says("One."), "end_turn"),
+        reply(100, &says("Two."), "end_turn"),
+        reply(100, &says("Anew."), "end_turn"),
+        reply(100, &says("Once more."), "end_turn"),
     ];
     let mut script = script.into_iter();
     let port = serve(move |head, body| {
@@ -472,6 +478,7 @@ fn chats(ctx: &Arc<SuiteContext>, send: &Value) {
     while chats.with(&two, Chat::state) != Some(State::Waiting) {
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert_eq!(chats.list().iter().find(|c| c.id == two).unwrap().doing.as_deref(), Some("send_request"));
     again.restore(chats.save().unwrap());
     assert!(again.with(&two, |c| c.error.clone()).unwrap().unwrap().contains("was closed before"));
     let before = recorded();
@@ -493,6 +500,24 @@ fn chats(ctx: &Arc<SuiteContext>, send: &Value) {
     chats.send(Some(&new), MODEL, &[], "Are you there?");
     assert!(settled(&chats, &new, Reply::No, |c| c.error.clone()).unwrap().contains("agent.json is not valid"));
     std::fs::write(&file, kept).unwrap();
+
+    // An earlier question is put anew, in other words and with more thought: what came after it goes, but for the trace.
+    let id = chats.send(None, MODEL, std::slice::from_ref(&attached), "First.");
+    settled(&chats, &id, Reply::Once, |_| ());
+    chats.send(Some(&id), MODEL, &[], "Second.");
+    settled(&chats, &id, Reply::No, |_| ());
+    chats.set_effort(&id, Some(Effort::High));
+    chats.rerun(&id, 2, MODEL, None);
+    assert_eq!(chats.with(&id, |c| c.history.lines().len()), Some(5), "there is no third question");
+    chats.rerun(&id, 0, MODEL, Some((&[], "Firstly.")));
+    let asks = Line::User { attached: vec![attached.clone()], text: "Firstly.".into() };
+    assert_eq!(settled(&chats, &id, Reply::No, |c| c.history.lines()), [asks.clone(), Line::Agent("Anew.".into())]);
+    let sent = last();
+    assert_eq!((sent["messages"].as_array().unwrap().len(), &sent["output_config"]["effort"]), (1, &json!("high")), "{sent}");
+    chats.rerun(&id, 0, MODEL, None);
+    assert_eq!(settled(&chats, &id, Reply::No, |c| c.history.lines()), [asks, Line::Agent("Once more.".into())]);
+    let all = trace::totals(&chats.trace(&id));
+    assert_eq!((all.asked, all.calls, all.sent), (5, 1, 1), "what it did and cost is still told");
 
     // Stop is heard while the provider says nothing, and while the user is being asked.
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();

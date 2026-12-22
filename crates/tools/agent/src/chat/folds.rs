@@ -54,7 +54,7 @@ pub(super) fn rows(lines: Vec<Line>) -> Vec<Vec<Line>> {
 }
 
 /// The tools of some calls, each once: "list_history, get_message ×4".
-fn tally<'a>(tools: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn tally<'a>(tools: impl Iterator<Item = &'a str>) -> String {
     let mut counted: Vec<(&str, usize)> = Vec::new();
     for tool in tools {
         match counted.iter_mut().find(|(name, _)| *name == tool) {
@@ -223,13 +223,13 @@ impl Chat {
             .children(done.map(|(text, color)| div().flex_none().text_color(color).child(ui::text(text))));
         let label = [name, about].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ") + &end;
         let head = Self::fold(id("agent-step", at), (at.0, Some(at.1)), open, label, head, window, cx);
-        let more = reveal(id("agent-step-more", at), open, window, cx, |_, cx| match line {
+        let more = reveal(id("agent-step-more", at), open, window, cx, |window, cx| match line {
             Line::Call { input, answer, .. } => {
-                let result = answer.as_ref().map(|a| boxed(id("agent-result", at), &a.text, cx));
+                let result = answer.as_ref().map(|a| boxed(id("agent-result", at), &a.text, window, cx));
                 let arguments = scrolling(id("agent-arguments", at), BOX, arguments(input, cx));
                 div().flex().flex_col().gap(px(6.)).pl(px(16.)).child(arguments).children(result)
             }
-            Line::Thought(text) | Line::Notes(text) => div().pl(px(16.)).child(boxed(id("agent-folded", at), text, cx)),
+            Line::Thought(text) | Line::Notes(text) => div().pl(px(16.)).child(boxed(id("agent-folded", at), text, window, cx)),
             _ => div(),
         });
         div().w_full().child(head).children(more)
@@ -273,9 +273,9 @@ impl Chat {
         });
         let now = if moves { doing(("agent-helper-now", i), now).into_any_element() } else { div().min_w_0().truncate().text_color(color).child(ui::text(now)).into_any_element() };
         let (task, report) = (said("task").to_string(), row.text.clone());
-        let more = reveal(("agent-helper-more", i).into(), open, window, cx, |_, cx| {
+        let more = reveal(("agent-helper-more", i).into(), open, window, cx, |window, cx| {
             let named = |name: &'static str| div().text_color(p.muted).child(ui::text(name));
-            let task = div().flex().flex_col().gap(px(4.)).child(named("Task")).child(boxed(("agent-task", i), &task, cx));
+            let task = div().flex().flex_col().gap(px(4.)).child(named("Task")).child(boxed(("agent-task", i), &task, window, cx));
             let report = report.map(|text| div().flex().flex_col().gap(px(4.)).child(named("Report")).child(markdown(&text)));
             div().flex().flex_col().gap(px(8.)).child(task).children(report)
         });

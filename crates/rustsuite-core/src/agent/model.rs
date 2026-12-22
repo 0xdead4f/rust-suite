@@ -17,7 +17,7 @@ use rig_core::providers::anthropic::{self, wire::AnthropicConfig, wire::MaxToken
 use rig_core::providers::openai::{self, OpenAIConfig, Route};
 use rig_core::providers::registry::{ProviderConfig, ProviderId};
 
-use super::config::{self, Format, ProviderSettings};
+use super::config::{self, EFFORTS, Effort, Format, ProviderSettings};
 use super::{RUNTIME, client, mcp_client, secret};
 use crate::core::http2_client::SharedClient;
 
@@ -163,6 +163,13 @@ pub fn name(reference: &str) -> String {
 pub fn spec(reference: &str) -> Option<&'static ModelSpec> {
     let (vendor, model) = reference.split_once('/')?;
     Catalog::builtin().get(ProviderId::catalog(vendor)?, model).map(|found| found.spec)
+}
+
+/// The efforts the model `reference` names can be asked for, all where that is not known, and the one it uses unasked.
+pub fn efforts(reference: &str) -> (Vec<Effort>, Option<Effort>) {
+    let reasoning = spec(reference).map(|m| &m.reasoning);
+    let takes = |effort: &Effort| reasoning.and_then(|r| r.levels()).is_none_or(|levels| levels.contains(effort));
+    (EFFORTS.into_iter().filter(takes).collect(), reasoning.and_then(|r| r.default_effort()))
 }
 
 /// Ask the provider `id` for the models it has.

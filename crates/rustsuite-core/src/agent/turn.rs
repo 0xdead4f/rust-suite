@@ -34,6 +34,10 @@ Work from evidence: read the recorded traffic first, then confirm a suspicion wi
 meant to degrade, destroy or overload the target. Report a finding with the request numbers that show it, its impact and its fix, and \
 say plainly what you could not confirm. Keep answers short.";
 pub const STOPPED: &str = "Stopped.";
+/// What the reason begins with when the suite was closed in the middle of an answer.
+pub const CLOSED: &str = "The suite was closed";
+/// What the reason begins with when an answer took all the steps it may.
+pub const PAUSED: &str = "Paused";
 /// The longest answer asked for, where the user names no limit.
 pub const MAX_TOKENS: u64 = 64_000;
 
@@ -141,7 +145,7 @@ pub(super) fn run(ctx: &Arc<SuiteContext>, reference: &str, chat: &Guest, helper
         system: system(&config, helper, chat.scan.is_some(), chat.bypasses(), tools.iter().any(|t| t.name == "skill")),
         tools: tools.iter().filter_map(|t| Some(Arc::new(ToolDefinition::new(ToolName::new(&t.name).ok()?, t.description.as_str(), t.schema.clone())))).collect(),
         max_tokens,
-        effort: config.effort,
+        effort: chat.effort(),
         fallbacks: reference.starts_with("anthropic/"),
     };
     for _ in 0..config.max_steps.max(1) {
@@ -179,7 +183,7 @@ pub(super) fn run(ctx: &Arc<SuiteContext>, reference: &str, chat: &Guest, helper
         (None, Some(_)) => " Press Try again to go on.",
         (None, None) => " Say \"continue\" to go on.",
     };
-    Err(format!("Paused after {} steps.{next}", config.max_steps).into())
+    Err(format!("{PAUSED} after {} steps.{next}", config.max_steps).into())
 }
 
 /// What `run` makes of each of `items`, in their order. Those `apart` run beside the others, at most `most` at a time.

@@ -2,16 +2,19 @@
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp, Textarea};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SearchableVec, Select, SelectGroup, SelectItem};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rustsuite_core::agent::chats::State;
+use rustsuite_core::agent::chats::{Attachment, Line, State};
+use rustsuite_core::agent::config::Effort;
 use rustsuite_core::agent::mcp_client::written_out;
 use rustsuite_core::agent::skills::{self, Skill};
 use rustsuite_core::agent::{config, model};
 use rustsuite_ui::theme::{RADIUS, flat_combo_box, palette};
-use rustsuite_ui::ui::{self, UiFont as _};
+use rustsuite_ui::ui::{self, DialogKind, OptionDialog, UiFont as _};
 use rustsuite_ui::{glyphs, settings_dialog, shell};
 
 use super::Chat;
@@ -57,6 +60,14 @@ impl SelectItem for Choice {
         let query = query.to_lowercase();
         self.reference.is_empty() || [&self.name, &self.provider, &self.reference].iter().any(|text| text.to_lowercase().contains(&query))
     }
+}
+
+/// A question that is written anew, and what was in the input before.
+pub(super) struct Editing {
+    /// Its number, from 0.
+    pub nth: usize,
+    draft: String,
+    attached: Vec<Attachment>,
 }
 
 impl Chat {
@@ -137,9 +148,85 @@ impl Chat {
 
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_string();
-        if !text.is_empty() && self.ask(&text, window, cx) {
+        if text.is_empty() || self.shown.state != State::Idle {
+            return;
+        }
+        if let (Some(nth), Some(id)) = (self.editing.as_ref().map(|e| e.nth), self.open.clone()) {
+            let attached = std::mem::take(&mut self.attached);
+            self.leave_edit(window, cx);
+            self.again(&id, nth, Some((&attached, &text)), window, cx);
+        } else if self.ask(&text, window, cx) {
             self.input.update(cx, |i, cx| i.set_value("", window, cx));
         }
+    }
+
+    /// Put the question in row `i` into the input, to be sent in place of what it was.
+    pub(super) fn edit(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_edit(window, cx);
+        let (Some(nth), Some(Line::User { text, .. })) = (self.asked(i), self.shown.rows.get(i).map(|row| &row.lines[0])) else { return };
+        let text = text.clone();
+        self.editing = Some(Editing { nth, draft: self.input.read(cx).value().to_string(), attached: std::mem::take(&mut self.attached) });
+        self.input.update(cx, |i, cx| {
+            let end = text.len();
+            i.set_value(text, window, cx);
+            i.set_selected_range(end..end, cx);
+            i.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Edit no more, and go on with what was in the input before.
+    pub(super) fn leave_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edit) = self.editing.take() {
+            self.attached = edit.attached;
+            self.input.update(cx, |i, cx| i.set_value(edit.draft, window, cx));
+            cx.notify();
+        }
+    }
+
+    /// Put the question with this number once more. It asks first when more than an answer would go, or come again.
+    pub(super) fn rerun(&mut self, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open.clone() else { return };
+        let Some((at, _)) = self.shown.rows.iter().enumerate().filter(|(_, row)| row.asks()).nth(nth) else { return };
+        let after = &self.shown.rows[at + 1..];
+        let used = after.iter().any(|row| row.lines.iter().any(|line| matches!(line, Line::Call { .. })));
+        let goes = match after.iter().filter(|row| row.asks()).count() {
+            0 if !used => return self.again(&id, nth, None, window, cx),
+            0 => "Its answer is replaced.".into(),
+            1 => "Its answer is replaced, and the question after it is deleted.".into(),
+            n => format!("Its answer is replaced, and the {n} questions after it are deleted."),
+        };
+        let stays = if used { " The agent may use its tools again. What it has sent stays in HTTP history, and what it has found on the list of findings." } else { "" };
+        let (view, text) = (cx.entity().downgrade(), SharedString::from(goes + stays));
+        OptionDialog::new("Rerun this question?").kind(DialogKind::Question).buttons(&["Cancel", "Rerun"]).primary(1).show(
+            window,
+            cx,
+            move |_, _| ui::text(text.clone()).into_any_element(),
+            move |answer, window, cx| {
+                if answer == Some(1) {
+                    view.update(cx, |v, cx| v.again(&id, nth, None, window, cx)).ok();
+                }
+            },
+        );
+    }
+
+    /// Ask the question with this number of the chat `id` again, unless that is no longer on show, or at work.
+    fn again(&mut self, id: &str, nth: usize, edited: Option<(&[Attachment], &str)>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open.as_deref() != Some(id) || self.shown.state != State::Idle {
+            return;
+        }
+        // The question that is edited may be one of those that go.
+        self.leave_edit(window, cx);
+        self.agent.chats.rerun(id, nth, &self.model, edited);
+        self.begin_pages(id);
+        self.answer_shows(window, cx);
+    }
+
+    /// The answer to what was just asked is in the conversation, at its end.
+    fn answer_shows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.traced = false;
+        self.refresh(window, cx);
+        self.shown.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
     }
 
     /// Put a question to the open chat, or a new one; not while it is at work on another.
@@ -149,11 +236,8 @@ impl Chat {
         }
         let id = self.agent.chats.send(self.open.as_deref(), &self.model, &std::mem::take(&mut self.attached), text);
         self.begin_pages(&id);
-        // The answer is in the conversation.
-        self.traced = false;
         if self.open.as_ref() == Some(&id) {
-            self.refresh(window, cx);
-            self.shown.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
+            self.answer_shows(window, cx);
         } else {
             self.show(Some(id), window, cx);
         }
@@ -272,6 +356,55 @@ impl Chat {
             .text_size(px(ui::font_size()))
     }
 
+    /// How long the model thinks, unless there is nothing to choose.
+    fn effort_picker(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (levels, own) = model::efforts(&self.model);
+        if levels.is_empty() {
+            return None;
+        }
+        let now = self.open.as_deref().map_or_else(|| config::get().effort, |id| self.agent.chats.with(id, |c| c.effort).flatten());
+        let own = own.map_or("Model's own".to_string(), |own| format!("Model's own ({})", own.as_str()));
+        let label = now.map_or("Effort".to_string(), |now| format!("Effort: {}", now.as_str()));
+        let view = cx.entity().downgrade();
+        // It looks like the model picker beside it.
+        let p = palette();
+        let button = ui::Trigger::new("agent-effort-menu")
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .h(px(ui::tall(22.)))
+            .px(px(8.))
+            .gap(px(6.))
+            .rounded(px(RADIUS))
+            .plain_font()
+            .text_color(p.text)
+            .hover(|s| s.bg(p.accent_light))
+            .map(|d| ui::tooltip(d, "How long the model thinks before it answers. More takes longer and costs more"))
+            .child(ui::text(label))
+            .child(Icon::new(IconName::ChevronDown).xsmall().text_color(p.icon));
+        let menu = button.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+            let choices = std::iter::once((None, own.clone())).chain(levels.iter().map(|level| (Some(*level), ui::sentence(level.as_str()))));
+            choices.fold(menu, |menu, (effort, name)| {
+                let view = view.clone();
+                menu.item(PopupMenuItem::new(name).checked(effort == now).on_click(move |_, _, cx| {
+                    view.update(cx, |v, cx| v.think(effort, cx)).ok();
+                }))
+            })
+        });
+        Some(div().id("agent-effort").flex_none().child(menu).test_support())
+    }
+
+    /// Have the open chat think that long from its next question on, and every chat that begins later.
+    fn think(&mut self, effort: Option<Effort>, cx: &mut Context<Self>) {
+        if let Some(id) = &self.open {
+            self.agent.chats.set_effort(id, effort);
+        }
+        // Not in the background: the next question may begin a chat right away.
+        if let Err(e) = config::change(|c| c.effort = effort) {
+            self.agent.ctx.alert(NAME, &format!("The choice of effort could not be saved: {e}"));
+        }
+        cx.notify();
+    }
+
     /// In place of the input, for what a subagent does.
     pub(super) fn errand(&self, cx: &mut Context<Self>) -> Div {
         let p = palette();
@@ -326,10 +459,13 @@ impl Chat {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|v, _: &Escape, _, cx| {
+            .capture_action(cx.listener(|v, _: &Escape, window, cx| {
                 if !v.offered(cx).is_empty() {
                     v.skill = None;
                     cx.notify();
+                    cx.stop_propagation();
+                } else if v.editing.is_some() {
+                    v.leave_edit(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -342,14 +478,17 @@ impl Chat {
             ui::button("agent-stop", "Stop").on_click(cx.listener(|v, _, _, _| v.stop()))
         };
         let usage = self.shown.usage.clone().map(|text| div().min_w_0().truncate().text_color(p.muted).child(ui::text(text)));
-        let model = div().w(px(ui::em(200.))).min_w_0().child(self.model_picker());
+        let model = div().w(px(ui::em(180.))).min_w_0().child(self.model_picker());
         let bypass = self.agent.chats.bypasses(self.open.as_deref());
         let switch = ui::switch_box("agent-bypass", "Bypass Permission", bypass).gap(6.).on_change(ui::val(cx, |v: &mut Self, on, _, cx| {
             v.agent.chats.set_bypass(v.open.as_deref(), on);
             cx.notify();
         }));
         let switch = ui::tooltip(div().id("agent-bypass-tip").flex_none().child(switch), "Work without asking you, and block nothing in the browser, in this chat");
-        let bar = div().flex().items_center().gap(px(8.)).px(px(6.)).pb(px(6.)).plain_font().child(model).child(div().flex_1()).children(usage).child(switch).child(go);
+        // Two groups, so that a narrow one breaks between them.
+        let choices = div().flex().items_center().gap(px(4.)).min_w_0().child(model).children(self.effort_picker(cx));
+        let rest = div().flex().items_center().gap(px(8.)).min_w_0().ml_auto().children(usage).child(switch).child(go);
+        let bar = div().flex().flex_wrap().items_center().gap_x(px(8.)).gap_y(px(4.)).px(px(6.)).pb(px(6.)).plain_font().child(choices).child(rest);
         let typing = self.input.focus_handle(cx).is_focused(window);
         let chips = chips.map(|chips| div().px(px(8.)).pt(px(8.)).child(chips));
         let whole = div().relative().flex().flex_col().rounded(px(10.)).border_1().border_color(if typing { p.control } else { p.border }).bg(p.content);
@@ -364,7 +503,13 @@ impl Chat {
             let text = "Bypass Permission: it asks you nothing, and its pages load from and lead to any site. It opens and sends only what is in scope, which it cannot change.";
             div().plain_font().text_color(p.accent).child(ui::text(text))
         });
-        div().flex_none().flex().flex_col().gap(px(8.)).p(px(10.)).children(unready).children(runs).child(whole)
+        let edited = self.editing.is_some().then(|| {
+            let text = "You are editing an earlier question. Its answer and all that came after it are replaced once you send it; what is attached to it stays.";
+            let cancel = ui::button("agent-edit-cancel", "Cancel").on_click(cx.listener(|v, _, window, cx| v.leave_edit(window, cx)));
+            let text = div().flex_1().min_w_0().child(ui::text(text));
+            div().flex().items_center().gap(px(8.)).plain_font().text_color(p.text).child(glyphs::pencil(14., p.accent)).child(text).child(cancel)
+        });
+        div().flex_none().flex().flex_col().gap(px(8.)).p(px(10.)).children(unready).children(runs).children(edited).child(whole)
     }
 }
 

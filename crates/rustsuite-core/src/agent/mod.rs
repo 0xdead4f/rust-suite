@@ -4,7 +4,7 @@
 
 pub mod chats;
 pub mod config;
-mod markdown_text;
+pub mod markdown_text;
 pub mod mcp;
 pub mod mcp_client;
 pub mod model;

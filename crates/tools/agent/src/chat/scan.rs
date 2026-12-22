@@ -183,20 +183,16 @@ impl Chat {
         self.tell("AI scan started", format!("It runs in the background. Click to watch {} being scanned.", requests(plan.attached.len())), id, window, cx);
     }
 
-    /// Say that a scan is over, unless it is being watched.
+    /// Say that a scan is over.
     pub(super) fn scan_over(&self, scan: &Summary, window: &mut Window, cx: &mut Context<Self>) {
-        shell::badge_tool(NAME, cx);
-        if self.open.as_ref() == Some(&scan.id) && shell::selected_tool(cx) == NAME && window.is_window_active() {
-            return;
-        }
         let found = match (scan.findings, scan.worst) {
-            (0, _) if scan.failed => "It stopped before it was finished.".into(),
+            (0, _) if scan.error.is_some() => "It stopped before it was finished.".into(),
             (0, _) => "It found nothing new that it could show.".into(),
             (1, Some(worst)) => format!("1 finding, {}.", worst.name().to_lowercase()),
             (n, Some(worst)) => format!("{n} findings, the worst {}.", worst.name().to_lowercase()),
             (n, None) => format!("{n} findings."),
         };
-        self.tell(if scan.failed { "AI scan stopped" } else { "AI scan finished" }, format!("{}: {found}", written_out(&scan.title)), scan.id.clone(), window, cx);
+        self.tell(if scan.error.is_some() { "AI scan stopped" } else { "AI scan finished" }, format!("{}: {found}", written_out(&scan.title)), scan.id.clone(), window, cx);
     }
 
     /// A note over the window that leads to the chat `id`. There is one for each chat.
@@ -214,10 +210,10 @@ impl Chat {
         window.push_notification(note, cx);
     }
 
-    /// The scans of `now` that were at work in `before`, or not there yet.
+    /// The chats of `now` that were at work in `before`, or not there yet, and are at rest.
     pub(super) fn ended(before: &[Summary], now: &[Summary]) -> Vec<Summary> {
         let was = |id: &str| before.iter().find(|c| c.id == id).map(|c| c.state);
-        now.iter().filter(|c| c.scanning && c.state == State::Idle && was(&c.id) != Some(State::Idle)).cloned().collect()
+        now.iter().filter(|c| c.state == State::Idle && was(&c.id) != Some(State::Idle)).cloned().collect()
     }
 }
 

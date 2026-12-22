@@ -14,7 +14,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 // Not `gpui_kit::*`: its `test` would shadow `#[test]`.
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, Pixels, Role, ScrollDelta, SharedString, TestAppContext, Window, point, px, size};
 use parking_lot::Mutex;
-use rustsuite_core::agent::chats::{Line, Question, State};
+use rustsuite_core::agent::chats::{Line, Question, Reply, State};
 use rustsuite_core::agent::skills::{self, Skill};
 use rustsuite_core::agent::{config, model};
 use rustsuite_core::core::{HttpMessage, HttpService, SuiteContext, ToolModule};
@@ -145,6 +145,8 @@ impl<'a> Tab<'a> {
         let (front, badged) = <(Rc<_>, Rc<_>)>::default();
         let shown = Rc::new(Front(window, Rc::clone(&front), Rc::clone(&badged)));
         cx.update(|cx| shell::install(shown, cx));
+        // Whoever tests it looks at it.
+        cx.update_window(window, |_, window, _| window.activate_window()).expect("the window is there");
         cx.run_until_parked();
         Tab { cx, agent, window, view, front, badged, _turn: turn }
     }
@@ -261,6 +263,108 @@ fn enter_sends_the_question_and_the_answer_shows(cx: &mut TestAppContext) {
     tab.click("agent-retry");
     tab.wait("the second answer", |t| t.lines().len() == 4);
     assert_eq!(tab.agent.chats.list().len(), 1);
+}
+
+#[gpui_kit::test]
+fn what_was_said_is_copied_rerun_and_edited(cx: &mut TestAppContext) {
+    let answers = ["A ![shop](http://evil.example/a.png).", "Yes.", "Another shop.", "A third."];
+    let mut tab = Tab::open(cx, answers.map(says).into(), |_| {});
+    let ask = |tab: &mut Tab, text: &str| {
+        tab.act(|window, cx| {
+            window.click("agent-input", cx);
+            window.input(text, cx);
+            window.press("enter", cx);
+        });
+    };
+    let user = |text: &str| Line::User { attached: vec![], text: text.into() };
+    let at = |tab: &mut Tab, id: &'static str, row: usize| tab.act(|window, cx| window.click((id, row), cx));
+    let copied = |tab: &Tab| tab.cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    let labelled = |tab: &mut Tab, label: &str| tab.act(|window, _| window.try_find_by_label(label)).is_some();
+    let rests = |tab: &mut Tab| tab.wait("the answer to be over", |t| t.lines().len() % 2 == 0 && t.read(|v, _| v.shown.state == State::Idle));
+
+    ask(&mut tab, "What is this?");
+    rests(&mut tab);
+    at(&mut tab, "agent-copy-question", 0);
+    assert_eq!(copied(&tab), "What is this?");
+    assert!(labelled(&mut tab, "Copied"));
+    at(&mut tab, "agent-copy-answer", 1);
+    assert!(copied(&tab).contains("shop") && !copied(&tab).contains("![shop]"), "no picture is fetched where it is pasted: {}", copied(&tab));
+    tab.cx.executor().advance_clock(Duration::from_secs(2));
+    assert!(!labelled(&mut tab, "Copied"));
+    tab.click("agent-copy-chat");
+    assert!(copied(&tab).starts_with("# What is this?\n\n## You\n\nWhat is this?\n\n## Agent\n\nA "), "{}", copied(&tab));
+
+    // With another question after it, a click alone deletes nothing.
+    ask(&mut tab, "Sure?");
+    rests(&mut tab);
+    at(&mut tab, "agent-rerun", 0);
+    assert!(tab.has("Its answer is replaced, and the question after it is deleted."), "{:?}", tab.texts());
+    at(&mut tab, "option", 0);
+    assert_eq!(tab.lines().len(), 4);
+    at(&mut tab, "agent-rerun-answer", 1);
+    at(&mut tab, "option", 1);
+    rests(&mut tab);
+    assert_eq!(tab.lines(), [user("What is this?"), Line::Agent("Another shop.".into())]);
+
+    // An edit gives back what was being written, whether it is sent or not.
+    tab.act(|window, cx| {
+        window.click("agent-input", cx);
+        window.input("Half a thought", cx);
+    });
+    at(&mut tab, "agent-edit", 0);
+    assert_eq!(tab.typed(), "What is this?");
+    tab.act(|window, cx| window.press("escape", cx));
+    assert_eq!(tab.typed(), "Half a thought");
+    at(&mut tab, "agent-edit", 0);
+    tab.act(|window, cx| {
+        window.input(" Really.", cx);
+        window.press("enter", cx);
+    });
+    rests(&mut tab);
+    assert_eq!(tab.lines(), [user("What is this? Really."), Line::Agent("A third.".into())]);
+    assert_eq!(tab.typed(), "Half a thought");
+
+    // The effort is the chat's own, and what the next one starts with.
+    assert!(tab.has("Effort"));
+    tab.click("agent-effort");
+    tab.act(|window, cx| {
+        let high = window.find_by_label("High").bounds().center() - window.find("popup-menu").bounds().origin;
+        window.click_at("popup-menu", high, cx);
+    });
+    assert!(tab.has("Effort: high"), "{:?}", tab.texts());
+    assert_eq!((tab.agent.chats.list()[0].effort, config::get().effort), (Some(config::Effort::High), Some(config::Effort::High)));
+}
+
+#[gpui_kit::test]
+fn the_list_tells_how_each_chat_is(cx: &mut TestAppContext) {
+    let refused = http("application/json", r#"{"type": "error", "error": {"type": "authentication_error", "message": "no such key"}}"#).replacen("200 OK", "401 Unauthorized", 1);
+    let call = calls("send_request", &json!({"url": "http://127.0.0.1:1", "request": "GET / HTTP/1.1\nHost: x\n\n"}));
+    let mut tab = Tab::open(cx, vec![call, says("Done."), refused], |_| {});
+    tab.agent.ctx.scope().include_url(&HttpService::new("127.0.0.1", 1, false), None, true);
+    let ask = |tab: &mut Tab| {
+        tab.act(|window, cx| {
+            window.click("agent-input", cx);
+            window.input("Try it", cx);
+            window.press("enter", cx);
+        });
+    };
+    *tab.front.borrow_mut() = NAME.into();
+    ask(&mut tab);
+    tab.wait("the question", |t| t.has("Waiting for you") && t.has("send_request"));
+    let id = tab.agent.chats.list()[0].id.clone();
+
+    // It comes to rest behind another, and is new until it is looked at.
+    tab.click("agent-new");
+    let (_, _, question) = tab.agent.chats.question(&id).expect("it waits");
+    tab.agent.chats.answer(&id, question.asked, Reply::No);
+    tab.wait("the news", |t| t.has("New answer"));
+    tab.go(&id);
+    assert!(!tab.has("New answer") && tab.has("Just now"), "{:?}", tab.texts());
+
+    // One that failed while it was looked at is no news, but says so.
+    ask(&mut tab);
+    tab.wait("the failure", |t| t.has("Failed"));
+    assert!(tab.read(|v, _| v.unseen.is_empty()));
 }
 
 #[gpui_kit::test]
@@ -916,6 +1020,11 @@ fn the_browser_comes_up_beside_the_chat_and_is_shared(cx: &mut TestAppContext) {
     assert!(labelled(&mut tab, "Show the chats"));
     tab.click("agent-list");
     assert!(labelled(&mut tab, "Hide the chats") && !labelled(&mut tab, "Close the browser"));
+    // Its row says that it has pages, and leads to them.
+    let pages = "Show the browser: 2 pages open";
+    assert!(labelled(&mut tab, pages));
+    tab.act(|window, cx| window.click((ElementId::from(SharedString::from(id.clone())), "pages"), cx));
+    assert!(labelled(&mut tab, "Close the browser") && tab.read(|v, _| v.open.as_ref() == Some(&id)));
     // It is not to be waited for once the tab is gone.
     tab.agent.chats.delete(&id);
     tab.wait("its pages went with it", |_| browser.find(&id).is_none());

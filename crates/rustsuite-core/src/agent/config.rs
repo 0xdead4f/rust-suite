@@ -15,6 +15,8 @@ use super::{private_path, write_private_file};
 
 pub const DEFAULT_MODEL: &str = "anthropic/claude-opus-5-5";
 pub(super) const FILE: &str = "agent.json";
+/// The efforts to choose from.
+pub const EFFORTS: [Effort; 5] = [Effort::Low, Effort::Medium, Effort::High, Effort::XHigh, Effort::Max];
 const MAX_STEPS: usize = 50;
 const AT_ONCE: usize = 4;
 
@@ -81,7 +83,7 @@ pub struct Server {
 pub struct Config {
     /// What a new chat starts with, as `provider/model`.
     pub model: String,
-    /// `None` leaves it to the model.
+    /// What a new chat starts with; `None` leaves it to the model.
     pub effort: Option<Effort>,
     /// The longest answer in tokens; `None` is the model's own limit, up to [`super::turn::MAX_TOKENS`].
     pub max_tokens: Option<u64>,

@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::table::TableState;
 use gpui_kit::*;
-use rustsuite_core::agent::config::{self, Config, DEFAULT_MODEL, Effort, Format, ProviderSettings};
+use rustsuite_core::agent::config::{self, Config, DEFAULT_MODEL, EFFORTS, Effort, Format, ProviderSettings};
 use rustsuite_core::agent::model::{self, Key, Provider, key_file};
 use rustsuite_core::agent::{secret, set_secret};
 use rustsuite_core::core::SuiteContext;
@@ -25,7 +25,6 @@ const MODEL: &str = "What a new chat starts with. The effort is how long a model
 const PROVIDERS: &str = "What the agent reads, recorded traffic included, is sent to the provider of the model you choose. A local provider, \
     such as Ollama or llama.cpp, keeps it on this computer. Anthropic also works without a key once you have run \"ant auth login\".";
 const MODELS_OWN: &str = "Model's own";
-const EFFORTS: [Effort; 5] = [Effort::Low, Effort::Medium, Effort::High, Effort::XHigh, Effort::Max];
 /// In the order of the form's list.
 const FORMATS: [(Format, &str); 2] = [(Format::OpenAi, "OpenAI-compatible"), (Format::Anthropic, "Anthropic-compatible")];
 

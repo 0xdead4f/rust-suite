@@ -115,6 +115,27 @@ impl Pages {
     }
 }
 
+/// What goes on in the browser of a chat.
+pub(super) struct Browsing {
+    /// How many pages it has open.
+    pub pages: usize,
+    /// Whether the agent is at work in one of them.
+    pub driven: bool,
+    /// Whether it waits for the user to do something in one.
+    pub asks: bool,
+}
+
+impl Browsing {
+    pub fn told(&self) -> String {
+        let pages = if self.pages == 1 { "1 page open".into() } else { format!("{} pages open", self.pages) };
+        match self {
+            Browsing { asks: true, .. } => format!("{pages}, the agent needs you there"),
+            Browsing { driven: true, .. } => format!("{pages}, the agent is at work there"),
+            _ => pages,
+        }
+    }
+}
+
 /// How the user and the agent share a page.
 struct Turn {
     hands: Hands,
@@ -131,8 +152,29 @@ impl Chat {
         self.server().map(|s| s.browser().clone())
     }
 
+    /// The pages of the chat `id` that are open, by what goes on in them; nothing without any.
+    pub(super) fn browsing(&self, id: &str) -> Option<Browsing> {
+        let open: Vec<Now> = self.browser()?.find(id)?.pages().iter().map(|page| page.now()).filter(|now| !now.lost).collect();
+        let turns = || open.iter().map(|now| (now, self.turn(now)));
+        let (driven, asks) = (turns().any(|(_, turn)| turn.hands != Hands::User), turns().any(|(now, turn)| turn.waits && now.asked.is_some()));
+        (!open.is_empty()).then_some(Browsing { pages: open.len(), driven, asks })
+    }
+
+    /// Close the pages of the chat `id`. Its cookies are kept.
+    pub(super) fn close_pages(&self, id: &str) {
+        if let Some(session) = self.browser().and_then(|browser| browser.find(id)) {
+            session.pages().iter().for_each(|page| session.close(page.id));
+        }
+    }
+
+    /// Put the chat `id` on show with its browser.
+    pub(super) fn show_pages(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages.open.insert(id.clone());
+        self.show(Some(id), window, cx);
+    }
+
     /// The chat whose pages these are: of a subagent's, the one it works for.
-    fn root(&self) -> String {
+    pub(super) fn root(&self) -> String {
         self.shown.errand.as_ref().map(|errand| errand.of.clone()).or(self.open.clone()).unwrap_or_default()
     }
 
@@ -235,14 +277,15 @@ impl Chat {
     pub(super) fn browser_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette();
         let open = self.browser_open();
-        let icon = Glyph::new("agent-browser", 16., 16., if open { p.accent } else { p.icon }, |g| {
-            g.stroke(1.3, Cap::Round, Join::Round).round_rect(1.5, 2.5, 13., 11., 2., false).line(9., 2.5, 9., 13.5);
-        });
+        let used = self.browsing(&self.root());
         let tip = if open { "Hide the browser" } else { "Show the browser" };
-        ui::button_tip("agent-browser-toggle", TITLE, tip).icon(icon).on_click(cx.listener(|v, _, window, cx| {
+        let tip = used.as_ref().map_or_else(|| tip.to_string(), |used| format!("{tip}: {}", used.told()));
+        let button = ui::button_tip("agent-browser-toggle", TITLE, &tip).icon(glyph(if open { p.accent } else { p.icon })).on_click(cx.listener(|v, _, window, cx| {
             v.toggle_browser(window, cx);
             cx.notify();
-        }))
+        }));
+        let dot = used.map(|used| div().absolute().top(px(2.)).right(px(2.)).size(px(6.)).rounded_full().bg(if used.driven || used.asks { p.accent } else { p.ok }));
+        div().relative().flex_none().child(button).children(dot)
     }
 
     // Going somewhere.
@@ -798,6 +841,12 @@ impl Chat {
                 .children(rows)
         })
     }
+}
+
+pub(super) fn glyph(color: Hsla) -> Glyph {
+    Glyph::new("agent-browser", 16., 16., color, |g| {
+        g.stroke(1.3, Cap::Round, Join::Round).round_rect(1.5, 2.5, 13., 11., 2., false).line(9., 2.5, 9., 13.5);
+    })
 }
 
 fn tab_shape(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
