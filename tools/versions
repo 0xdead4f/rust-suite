@@ -1,0 +1,27 @@
+# Pinned versions of the tools RustSuite downloads, and the sha256 of every
+# artifact. The app's browser download (BrowserInstaller) carries the same
+# CHROMIUM_* values, and a test holds the two together; package-appimage.sh
+# reads the APPIMAGE* pins. Bump a version and its hash together.
+
+CHROMIUM_REVISION=1739897
+# Google's snapshot storage publishes no sha256, so these are the hashes of the
+# pinned revision's archives, recorded when they were fetched. The app refuses
+# an archive that does not match.
+CHROMIUM_CHROME_SHA256=1e91cc79f03fdc3ee88ec41d83916363486f54196cf7d5dffedad4b6574537fa
+# Apple Silicon macOS. Snapshots are not built for every revision on every
+# platform, so the Mac has its own pin: the nearest Mac_Arm build to the Linux one.
+CHROMIUM_REVISION_MAC_ARM=1739876
+CHROMIUM_CHROME_SHA256_MAC_ARM=7e3ba9bc8065d2f4616727fcacc47c6e48dea6f682cb9e6f62a655e826811880
+# 64-bit Windows, with its own pin for the same reason: the nearest Win_x64 build.
+CHROMIUM_REVISION_WINDOWS=1739871
+CHROMIUM_CHROME_SHA256_WINDOWS=1f64ba54679753406996d4f67de232fe9eb0f9ded142a172ed66791cdb37895e
+
+# appimagetool packs the release AppImage. Pinned by version and hash because
+# the packaging script executes it. One hash per architecture (uname -m) built.
+APPIMAGETOOL_VERSION=1.9.1
+APPIMAGETOOL_SHA256_x86_64=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+# The runtime at the head of the AppImage (AppImage/type2-runtime, published
+# only as a rolling "continuous" build, so it is pinned by hash alone). Fetch a
+# newer one and update this hash to take an upstream change.
+APPIMAGE_RUNTIME_SHA256_x86_64=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+

@@ -1,0 +1,10 @@
+/target/
+.DS_Store
+
+# Release and package outputs (release.sh, package-*.sh)
+/build/
+/dist/
+/AppDir/
+
+# The browser the app downloads on first use, when run from a checkout
+/browser/

@@ -1,0 +1,75 @@
+# Build the Linux AppImage, test it end to end, and keep it as a workflow
+# artifact.
+#
+# Run by hand only. Left as it is, it never touches a release. When the
+# maintainer names a release (a draft is fine) in the "release" box, the build
+# takes that name as its version and the tested file is attached to that
+# release, so nothing large is uploaded from the maintainer's own machine.
+# Nothing is attached if the test fails.
+
+name: Linux app
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release tag to attach the file to (empty: keep it as a workflow artifact only)"
+        required: false
+        default: ""
+
+# Writing is needed only to attach the file to a release the maintainer named.
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    # The program needs a C library at least as new as the one it was built
+    # against, so it is built on the oldest Ubuntu runner: the older the build
+    # machine, the more distributions the AppImage starts on.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      # The app shows its version; for a release that is the release's name.
+      RUSTSUITE_BUILD: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      # The interface's build libraries, and for the test: a virtual display and
+      # a software Vulkan driver for the interface to draw with.
+      - name: Build and test libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libx11-xcb-dev libwayland-dev libfontconfig-dev libfreetype-dev zlib1g-dev \
+            xvfb libvulkan1 mesa-vulkan-drivers
+
+      - name: Package the AppImage
+        run: ./package-appimage.sh
+
+      # The app needs a display.
+      - name: Test the app end to end
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
+          sleep 2
+          DISPLAY=:99 tools/smoke-test-linux.sh
+
+      # Kept even when the test above fails, so the package can be looked at.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rustsuite-linux-x86_64
+          path: dist/rustsuite-x86_64.appimage
+          retention-days: 14
+          compression-level: 0
+
+      - name: Attach to the release
+        if: inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          gh release upload "$RELEASE" dist/rustsuite-x86_64.appimage --repo "$GITHUB_REPOSITORY" --clobber
+          sha256sum dist/rustsuite-x86_64.appimage | tee -a "$GITHUB_STEP_SUMMARY"

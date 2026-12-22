@@ -1,0 +1,83 @@
+# Build the Apple Silicon macOS app, test it end to end, and keep the disk
+# image as a workflow artifact.
+#
+# Run by hand only. Left as it is, it never touches a release. When the
+# maintainer names a release (a draft is fine) in the "release" box, the tested
+# file is also attached to that release, which saves moving it through the
+# maintainer's own machine. Nothing is attached if the test fails.
+# With a Developer ID in the repository's secrets the app is signed with it and
+# notarized; without one it is signed ad hoc.
+
+name: macOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release tag to attach the file to (empty: keep it as a workflow artifact only)"
+        required: false
+        default: ""
+
+# Writing is needed only to attach the file to a release the maintainer named.
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    runs-on: macos-15   # Apple Silicon
+    timeout-minutes: 90
+    env:
+      # The app shows its version; for a release that is the release's name.
+      RUSTSUITE_BUILD: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      # MACOS_CERTIFICATE is the Developer ID Application certificate as a base64 .p12.
+      - name: Developer ID
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          [ -n "$MACOS_CERTIFICATE" ] || { echo "no Developer ID: the app is signed ad hoc"; exit 0; }
+          kc="$RUNNER_TEMP/sign.keychain-db"
+          security create-keychain -p "" "$kc"
+          security set-keychain-settings "$kc"
+          security unlock-keychain -p "" "$kc"
+          security default-keychain -s "$kc"
+          security list-keychains -d user -s "$kc"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$kc" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$kc" >/dev/null
+          xcrun notarytool store-credentials rustsuite --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          { echo "MACOS_SIGN_IDENTITY=Developer ID Application"; echo "MACOS_NOTARY_PROFILE=rustsuite"; } >> "$GITHUB_ENV"
+
+      - name: Package RustSuite.app and the disk image
+        run: ./package-macos.sh
+
+      - name: Test the app end to end
+        run: tools/smoke-test-macos.sh
+
+      # Kept even when the test above fails, so the image can be looked at.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rustsuite-macos-arm64
+          path: dist/rustsuite-macos-arm64.dmg
+          retention-days: 14
+
+      - name: Attach to the release
+        if: inputs.release != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          gh release upload "$RELEASE" dist/rustsuite-macos-arm64.dmg --repo "$GITHUB_REPOSITORY" --clobber
+          { sha256sum dist/rustsuite-macos-arm64.dmg 2>/dev/null || shasum -a 256 dist/rustsuite-macos-arm64.dmg; } | tee -a "$GITHUB_STEP_SUMMARY"

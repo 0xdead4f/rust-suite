@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=RustSuite
+GenericName=Intercepting Proxy
+Comment=Intercept, inspect and replay HTTP and HTTPS traffic
+Icon=rustsuite
+StartupWMClass=rustsuite
+Terminal=false
+Categories=Development;Security;Network;
+Keywords=proxy;security;http;intercept;pentest;

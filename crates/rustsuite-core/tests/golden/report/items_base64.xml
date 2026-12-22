@@ -1,0 +1,126 @@
+<?xml version="1.1"?>
+<!-- NOTE: Any NULL bytes in requests and responses are preserved within this output, even though this strictly breaks the XML syntax. If your XML parser rejects the NULL bytes then you will need to remove or replace these bytes before parsing. Alternatively, you can use the option to base64-encode requests and responses. -->
+<!DOCTYPE items [
+<!ELEMENT items (item*)>
+<!ATTLIST items exportTool CDATA "">
+<!ATTLIST items exportVersion CDATA "">
+<!ATTLIST items exportTime CDATA "">
+<!ELEMENT item (time, url, host, port, protocol, method, path, extension, request, status, responselength, mimetype, response, comment)>
+<!ELEMENT time (#PCDATA)>
+<!ELEMENT url (#PCDATA)>
+<!ELEMENT host (#PCDATA)>
+<!ATTLIST host ip CDATA "">
+<!ELEMENT port (#PCDATA)>
+<!ELEMENT protocol (#PCDATA)>
+<!ELEMENT method (#PCDATA)>
+<!ELEMENT path (#PCDATA)>
+<!ELEMENT extension (#PCDATA)>
+<!ELEMENT request (#PCDATA)>
+<!ATTLIST request base64 (true|false) "false">
+<!ELEMENT status (#PCDATA)>
+<!ELEMENT responselength (#PCDATA)>
+<!ELEMENT mimetype (#PCDATA)>
+<!ELEMENT response (#PCDATA)>
+<!ATTLIST response base64 (true|false) "false">
+<!ELEMENT comment (#PCDATA)>
+]>
+<items exportTool="RustSuite" exportVersion="dev" exportTime="{NOW}">
+  <item>
+    <time>{TIME}</time>
+    <url><![CDATA[https://app.example.com/x?a=1]]></url>
+    <host ip="">app.example.com</host>
+    <port>443</port>
+    <protocol>https</protocol>
+    <method><![CDATA[GET]]></method>
+    <path><![CDATA[/x]]></path>
+    <extension>null</extension>
+    <request base64="true"><![CDATA[R0VUIC94P2E9MSBIVFRQLzEuMQ0KSG9zdDogYXBwLmV4YW1wbGUuY29tDQoNCg==]]></request>
+    <status>200</status>
+    <responselength>65</responselength>
+    <mimetype>HTML</mimetype>
+    <response base64="true"><![CDATA[SFRUUC8xLjEgMjAwIE9LDQpDb250ZW50LVR5cGU6IHRleHQvaHRtbA0KQ29udGVudC1MZW5ndGg6IDINCg0KaGk=]]></response>
+    <comment><![CDATA[]]></comment>
+  </item>
+  <item>
+    <time>{TIME}</time>
+    <url><![CDATA[http://api.test:8080/api/v1/items.json]]></url>
+    <host ip="10.0.0.1">api.test</host>
+    <port>8080</port>
+    <protocol>http</protocol>
+    <method><![CDATA[POST]]></method>
+    <path><![CDATA[/api/v1/items.json]]></path>
+    <extension>json</extension>
+    <request base64="true"><![CDATA[UE9TVCAvYXBpL3YxL2l0ZW1zLmpzb24gSFRUUC8xLjENCkhvc3Q6IGFwaS50ZXN0OjgwODANCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vanNvbjsgY2hhcnNldD11dGYtOA0KWC1Oby1Db2xvbi1MaW5lDQogIFgtU3BhY2VkIDogIHYgIA0KDQp7ImEiOiIBCVwi6X8ifQ0KbmV4dA==]]></request>
+    <status>302</status>
+    <responselength>76</responselength>
+    <mimetype>HTML</mimetype>
+    <response base64="true"><![CDATA[SFRUUC8xLjEgMzAyIEZvdW5kDQpMb2NhdGlvbjogL25leHQNCkNvbnRlbnQtVHlwZTogVGV4dC9IVE1MIDsgcT0xDQoNCmJpbgAf/w==]]></response>
+    <comment><![CDATA[note, with "quote"
+newline]]></comment>
+  </item>
+  <item>
+    <time>{TIME}</time>
+    <url><![CDATA[http://h.test/]]></url>
+    <host ip="">h.test</host>
+    <port>80</port>
+    <protocol>http</protocol>
+    <method><![CDATA[]]></method>
+    <path><![CDATA[]]></path>
+    <extension>null</extension>
+    <request base64="true"><![CDATA[]]></request>
+    <status></status>
+    <responselength>0</responselength>
+    <mimetype></mimetype>
+    <response base64="true"><![CDATA[]]></response>
+    <comment><![CDATA[]]></comment>
+  </item>
+  <item>
+    <time>{TIME}</time>
+    <url><![CDATA[http://h.test:443/a/b.php?x=]]]]><![CDATA[>]]></url>
+    <host ip="">h.test</host>
+    <port>443</port>
+    <protocol>http</protocol>
+    <method><![CDATA[GET]]></method>
+    <path><![CDATA[/a/b.php]]></path>
+    <extension>php</extension>
+    <request base64="true"><![CDATA[R0VUIC9hL2IucGhwP3g9XV0+IEhUVFAvMS4xDQpIb3N0OiBoLnRlc3QNCg0K]]></request>
+    <status></status>
+    <responselength>0</responselength>
+    <mimetype></mimetype>
+    <response base64="true"><![CDATA[]]></response>
+    <comment><![CDATA[x]]]]><![CDATA[>y
+z]]></comment>
+  </item>
+  <item>
+    <time>{TIME}</time>
+    <url><![CDATA[http://other.example/abs?q=1]]></url>
+    <host ip="::1">other.example</host>
+    <port>80</port>
+    <protocol>http</protocol>
+    <method><![CDATA[OPTIONS]]></method>
+    <path><![CDATA[/abs]]></path>
+    <extension>null</extension>
+    <request base64="true"><![CDATA[T1BUSU9OUyBodHRwOi8vb3RoZXIuZXhhbXBsZS9hYnM/cT0xIEhUVFAvMS4xDQpIb3N0OiBvdGhlci5leGFtcGxlDQoNCg==]]></request>
+    <status>404</status>
+    <responselength>41</responselength>
+    <mimetype></mimetype>
+    <response base64="true"><![CDATA[SFRUUC8xLjEgNDA0IE5vdCBGb3VuZA0KU2VydmVyOiB4XV0+eQ0KDQo=]]></response>
+    <comment><![CDATA[]]></comment>
+  </item>
+  <item>
+    <time>{TIME}</time>
+    <url><![CDATA[https://img.test/logo.png]]></url>
+    <host ip="">img.test</host>
+    <port>443</port>
+    <protocol>https</protocol>
+    <method><![CDATA[GET]]></method>
+    <path><![CDATA[/logo.png]]></path>
+    <extension>png</extension>
+    <request base64="true"><![CDATA[R0VUIC9sb2dvLnBuZyBIVFRQLzEuMQ0KSG9zdDogaW1nLnRlc3QNCg0K]]></request>
+    <status>200</status>
+    <responselength>54</responselength>
+    <mimetype>images</mimetype>
+    <response base64="true"><![CDATA[SFRUUC8xLjEgMjAwIE9LDQpDb250ZW50LVR5cGU6IGltYWdlL3BuZw0KDQqJUE5HDQpdXT4A]]></response>
+    <comment><![CDATA[]]></comment>
+  </item>
+</items>

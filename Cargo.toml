@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/rustsuite-core", "crates/rustsuite-ui", "crates/tools/*", "crates/rustsuite"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+# Dependencies optimised so the GPU UI and the proxy are usable in debug builds.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Symbols stripped from shipped binaries; panic stays unwind, since panics are caught per connection and per request.
+[profile.release]
+strip = true

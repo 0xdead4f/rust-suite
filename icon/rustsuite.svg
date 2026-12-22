@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <title>RustSuite</title>
+  <defs>
+    <linearGradient id="tile" gradientUnits="userSpaceOnUse" x1="200" y1="25" x2="200" y2="375">
+      <stop offset="0" stop-color="#CE422B"/>
+      <stop offset="1" stop-color="#B53320"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Grid: 25 units = 1 px at 16x16, so straight edges stay sharp in small icons. -->
+
+  <!-- Tile: squircle, 25-unit margin -->
+  <path fill="url(#tile)" d="
+    M112 25 H288 C346 25 375 54 375 112 V288 C375 346 346 375 288 375
+    H112 C54 375 25 346 25 288 V112 C25 54 54 25 112 25 Z"/>
+
+  <!-- R: 250x250, 75-unit strokes, bowl r=100 centred on (225,175). The counter is an
+       arrow (50 shaft, 100x100 head) that cuts the stem: a request passing through.
+       The leg runs 2:3, its outer edge on the line from the bowl's centre to (325,325). -->
+  <path fill="#FFF4EE" d="
+    M75 75 H225 A100 100 0 0 1 280.5 258.2
+    L325 325 H233.3 L200 275 H150 V325 H75
+    V200 H150 V225 L250 175 L150 125 V150 H75 Z"/>
+</svg>

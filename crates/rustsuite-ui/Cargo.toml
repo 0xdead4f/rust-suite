@@ -1,0 +1,21 @@
+[package]
+name = "rustsuite-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustsuite-core = { path = "../rustsuite-core" }
+gpui-kit = "=0.12.0"
+parking_lot = "0.12"
+async-channel = "2.5.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+sysinfo = "0.31"
+
+[features]
+# Headless UI tests (`#[gpui_kit::test]`) and `rustsuite_ui::testing`.
+test-support = ["gpui-kit/test-support"]
+
+[dev-dependencies]
+rustsuite-ui = { path = ".", features = ["test-support"] }

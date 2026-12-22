@@ -1,0 +1,100 @@
+# Build, test and lint RustSuite on the three platforms it ships on: macOS
+# (Apple Silicon), Linux (x86_64) and Windows (x86_64). Plain cargo, as every
+# contributor runs it; the toolchain is the one rust-toolchain.toml pins.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-15
+          - name: Linux x86_64
+            os: ubuntu-24.04
+          - name: Windows x86_64
+            os: windows-2022
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Windows runners convert line endings on checkout (core.autocrlf=true),
+      # which breaks the byte-exact golden files; .gitattributes pins them too.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The keyboard, X11/Wayland connection, fontconfig and FreeType libraries
+      # the interface links against; perl for the vendored OpenSSL; Xvfb for any
+      # test that reaches for a display.
+      - name: System packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config perl xvfb \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libfontconfig-dev libfreetype-dev zlib1g-dev
+
+      # The vendored OpenSSL must be configured by a Windows perl; this job's
+      # shell (Git Bash) would otherwise find its own MSYS perl first.
+      - name: Perl for the vendored OpenSSL (Windows)
+        if: runner.os == 'Windows'
+        run: echo 'OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --workspace --locked
+
+      - name: Test
+        env:
+          # test.sh's environment: settings held in memory with a file of their
+          # own, a pinned font size, temporary files in the job's own folder.
+          RUSTSUITE_SETTINGS: ${{ runner.temp }}/settings.json
+          RUSTSUITE_TEST_IN_MEMORY_SETTINGS: "true"
+          RUSTSUITE_FONT_SIZE: "11"
+          TMPDIR: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a cargo test --workspace --locked
+          else
+            cargo test --workspace --locked
+          fi
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # fxc.exe compiles the HLSL shaders only in release builds, and
+      # +crt-static (.cargo/config.toml) shapes only the shipped program.
+      - name: Release build (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p rustsuite

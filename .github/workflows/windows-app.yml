@@ -1,0 +1,79 @@
+# Build the 64-bit Windows app, test it end to end, and keep the zip as a
+# workflow artifact.
+#
+# Run by hand only. Left as it is, it never touches a release. When the
+# maintainer names a release (a draft is fine) in the "release" box, the tested
+# file is also attached to that release, which saves moving it through the
+# maintainer's own machine. Nothing is attached if the test fails.
+# With a code-signing certificate in the repository's secrets the program is
+# Authenticode-signed; without one it is not signed.
+
+name: Windows app
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release tag to attach the file to (empty: keep it as a workflow artifact only)"
+        required: false
+        default: ""
+
+# Writing is needed only to attach the file to a release the maintainer named.
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # The app shows its version; for a release that is the release's name.
+      RUSTSUITE_BUILD: ${{ inputs.release }}
+      # The scripts run cargo in Git Bash, whose MSYS perl cannot build the
+      # vendored OpenSSL; the runner's Strawberry Perl can.
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      # WINDOWS_CERTIFICATE is the code-signing certificate as a base64 .pfx.
+      - name: Code-signing certificate
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+        run: |
+          [ -n "$WINDOWS_CERTIFICATE" ] || { echo "no certificate: the program is not signed"; exit 0; }
+          echo "$WINDOWS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/sign.pfx"
+          echo "WINDOWS_SIGN_PFX=$RUNNER_TEMP/sign.pfx" >> "$GITHUB_ENV"
+
+      - name: Package RustSuite.exe and the zip
+        env:
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: ./package-windows.sh
+
+      # The smoke test's small target site runs on the runner's Python.
+      - name: Test the app end to end
+        shell: pwsh
+        run: tools\smoke-test-windows.ps1
+
+      # Kept even when the test above fails, so the package can be looked at.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rustsuite-windows-x64
+          path: dist/rustsuite-windows-x64.zip
+          retention-days: 14
+
+      - name: Attach to the release
+        if: inputs.release != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          gh release upload "$RELEASE" dist/rustsuite-windows-x64.zip --repo "$GITHUB_REPOSITORY" --clobber
+          { sha256sum dist/rustsuite-windows-x64.zip 2>/dev/null || shasum -a 256 dist/rustsuite-windows-x64.zip; } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,2 @@
+* text=auto eol=lf
+crates/rustsuite-core/tests/golden/** -text
