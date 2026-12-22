@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>A lightweight Burp Suite alternative.</b><br>
-  A minimal rewrite in Rust, focused on the main functionality.
+  A minimal rewrite in Rust, lightweight, and full AI integration.
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="#development">Development</a>
 </p>
 
-RustSuite is a native desktop app for testing the security of web sites. It sits between your browser and the site you
+AI first burpsuite alternative, [OpenSuite](https://github.com/open-web-security/open-suite) rust rewrite, RustSuite is a native desktop app for testing the security of web sites. It sits between your browser and the site you
 test, records every request, and lets you change, repeat and automate them.
 
 ![Proxy history with a request and its response](docs/screenshots/proxy.png)
