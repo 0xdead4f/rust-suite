@@ -248,9 +248,6 @@ cargo fmt --all
 | `crates/tools/*` | One crate for each tool's interface |
 | `crates/rustsuite` | The app: windows, settings, project files |
 
-[PORTING.md](PORTING.md) explains how the code is laid out and why, and [docs/porting](docs/porting) has notes on
-the parts that come from Open Suite.
-
 ## Licence and credit
 
 RustSuite is released under [AGPL-3.0](LICENSE). It is a rewrite in Rust of
