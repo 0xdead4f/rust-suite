@@ -1,5 +1,7 @@
-//! The findings of the project, which the Issue tool manages: those the agent reports, and those the user writes down.
+//! The findings of the project, which the Issue tool manages: those the agent and the scanner report, and those the user
+//! writes down.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -45,10 +47,16 @@ pub struct Issue {
     /// The chat that reported it; none for one the user wrote.
     #[serde(default)]
     pub chat: Option<String>,
-    /// The title and address the agent gave it, by which it knows it again whatever the user made of them.
+    /// What the scanner's rule that reported it calls it, as in `10054-2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// Where the scanner saw it, whatever became of the description.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<String>,
+    /// The title and address it was reported with, by which it is known again whatever the user made of them.
     #[serde(default)]
     pub reported: Option<(String, String)>,
-    /// Whether the user wrote or changed it. The agent only adds requests to one like that.
+    /// Whether the user wrote or changed it. The agent and the scanner only add requests to one like that.
     #[serde(default)]
     pub edited: bool,
     /// In milliseconds since 1970.
@@ -80,6 +88,8 @@ impl Issue {
             status: Status::default(),
             notes: String::new(),
             chat: chat.map(str::to_string),
+            rule: None,
+            places: Vec::new(),
             edited: false,
             created: chrono::Utc::now().timestamp_millis(),
         }
@@ -174,10 +184,15 @@ pub fn reported(ctx: &SuiteContext, f: &Finding) -> Option<Issue> {
 
 type Listener = dyn Fn() + Send + Sync;
 
+/// A rule, a title and a site.
+type Origin = (String, String, Option<HttpService>);
+
 pub struct Issues {
     list: Mutex<Vec<Issue>>,
     /// What this build cannot read of the project's, which goes back into the file as it is.
     unread: Mutex<Vec<Value>>,
+    /// Where in the list the one of a rule, a title and a site was last, so that a long list is not gone through for each hit.
+    last: Mutex<HashMap<Origin, usize>>,
     listeners: CopyOnWriteList<Listener>,
     /// Counts what is worth saving.
     changes: Arc<AtomicI64>,
@@ -186,9 +201,13 @@ pub struct Issues {
 impl Issues {
     /// The name of the tool that shows them.
     pub const TOOL: &'static str = "issue";
+    /// How many requests the scanner gives one issue, and how many places in each. More of the same tell nothing new.
+    pub(crate) const MAX_PLACES: usize = 20;
+    /// How long the scanner makes a description, in bytes, with what it has to say about single places.
+    const MAX_DETAIL: usize = 50_000;
 
     pub(crate) fn new(changes: Arc<AtomicI64>) -> Self {
-        Issues { list: Mutex::default(), unread: Mutex::default(), listeners: CopyOnWriteList::default(), changes }
+        Issues { list: Mutex::default(), unread: Mutex::default(), last: Mutex::default(), listeners: CopyOnWriteList::default(), changes }
     }
 
     /// `f` is called on any thread, after each change.
@@ -267,17 +286,73 @@ impl Issues {
             } else {
                 // With another query it may be another page: that one stays.
                 let former = |i: &Issue| i.is_also(&finding) && (i.finding.url == finding.url || i.shares_request(&finding));
-                let kept = list.iter().find(|i| former(i)).map(|i| (i.finding.id.clone(), i.created));
-                list.retain(|i| !former(i));
+                let kept: Vec<Issue> = list.extract_if(.., |i| former(i)).collect();
                 let mut issue = Issue::of(finding, Some(chat));
-                if let Some((id, created)) = kept {
-                    (issue.finding.id, issue.created) = (id, created);
+                if let Some(first) = kept.first() {
+                    (issue.finding.id, issue.created) = (first.finding.id.clone(), first.created);
+                }
+                // Those of the scanner show it too. It may have an issue of its own beside the agent's.
+                if let Some(scanners) = kept.into_iter().find(|i| i.rule.is_some()) {
+                    let more: Vec<i32> = scanners.finding.requests.into_iter().filter(|n| !issue.finding.requests.contains(n)).collect();
+                    issue.finding.requests.extend(more);
+                    (issue.rule, issue.places) = (scanners.rule, scanners.places);
                 }
                 list.push(issue);
             }
         }
         self.changed();
         Ok("It is on the list of findings.")
+    }
+
+    /// Put what a rule of the scanner found on the list. One issue stands for all that a rule finds under one title on one
+    /// site: each new `place`, a line of Markdown, goes to the end of its description with the request that shows it, as
+    /// long as there are not many. `note` is what `finding` says about this place; it goes with it if it is new.
+    pub(crate) fn detected(&self, rule: &str, finding: Finding, place: &str, note: &str) {
+        let site = HttpService::parse(&finding.url);
+        {
+            let mut list = self.list.lock();
+            // A release without the scanner drops the rule when it saves the project.
+            let same = |i: &Issue| {
+                let reported = i.reported.as_ref().filter(|_| i.rule.as_deref().map_or(i.chat.is_none(), |r| r == rule));
+                reported.is_some_and(|(title, url)| title.eq_ignore_ascii_case(&finding.title) && HttpService::parse(url) == site)
+            };
+            let mut last = self.last.lock();
+            let at = last.entry((rule.to_string(), finding.title.clone(), site.clone())).or_insert(usize::MAX);
+            if !list.get(*at).is_some_and(same) {
+                *at = list.iter().position(same).unwrap_or(list.len());
+            }
+            match list.get_mut(*at) {
+                Some(i) if i.status == Status::FalsePositive || i.finding.requests.len() >= Self::MAX_PLACES || i.places.iter().any(|p| p == place) => return,
+                Some(i) => {
+                    let new: Vec<i32> = finding.requests.into_iter().filter(|n| !i.finding.requests.contains(n)).collect();
+                    i.finding.requests.extend(new);
+                    i.places.push(place.into());
+                    i.rule = Some(rule.into());
+                    // What the user or the agent made of it stands. A release without the scanner drops the places too, but not
+                    // their lines.
+                    if !i.edited && i.chat.is_none() && !i.finding.detail.lines().any(|line| line.strip_prefix("- ") == Some(place)) {
+                        let detail = &mut i.finding.detail;
+                        // The note as a whole: a line of it may be a part of another one.
+                        let indented = format!("\n\n  {}", note.replace("\n\n", "\n\n  "));
+                        let told = |text: &str| format!("{detail}\n").contains(&format!("{text}\n"));
+                        let new = !note.is_empty() && !place.ends_with(&format!("`{note}`")) && !told(&indented) && !told(&format!("\n\n{note}"));
+                        detail.push_str(&format!("\n- {place}"));
+                        if new && detail.len() + note.len() <= Self::MAX_DETAIL {
+                            detail.push_str(&indented);
+                        }
+                        i.finding.severity = i.finding.severity.min(finding.severity);
+                    }
+                }
+                None => {
+                    let reported = Some((finding.title.clone(), finding.url.clone()));
+                    let most = Self::MAX_PLACES;
+                    let detail = format!("{}\n\nSeen at (at most {most} requests, and {most} places in each):\n\n- {place}", finding.detail);
+                    let issue = Issue::of(Finding { detail, ..finding }, None);
+                    list.push(Issue { rule: Some(rule.into()), places: vec![place.into()], reported, ..issue });
+                }
+            }
+        }
+        self.changed();
     }
 
     /// Take over what an earlier release kept with the chat `id`.
@@ -334,6 +409,7 @@ impl Issues {
     pub fn clear(&self) {
         self.list.lock().clear();
         self.unread.lock().clear();
+        self.last.lock().clear();
         self.tell();
     }
 }

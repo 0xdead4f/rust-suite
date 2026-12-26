@@ -71,6 +71,11 @@ impl RowSorter {
 
     /// Put `rows`, model rows after any in `view`, where [`order`](Self::order) puts them.
     pub fn insert<T: AsRef<str>>(&self, view: &mut Vec<usize>, rows: impl Iterator<Item = usize>, cell: impl Fn(usize, usize) -> T) {
+        // One at a time, many would take seconds.
+        if view.is_empty() {
+            *view = self.order(rows, cell);
+            return;
+        }
         for m in rows {
             let key = self.key(m, &cell);
             let at = view.partition_point(|&v| self.compare(&self.key(v, &cell), &key).is_le());

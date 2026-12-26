@@ -25,7 +25,12 @@ fn cells(issue: &Issue) -> [String; 7] {
         written_out(&f.url),
         issue.status.name().into(),
         f.confidence.name().into(),
-        if issue.chat.is_some() { "AI Agent" } else { "You" }.into(),
+        match (&issue.chat, &issue.rule) {
+            (Some(_), _) => "AI Agent",
+            (None, Some(_)) => "Scanner",
+            (None, None) => "You",
+        }
+        .into(),
         f.requests.len().to_string(),
     ]
 }

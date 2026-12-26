@@ -409,6 +409,27 @@ fn ask_ai_comes_first_and_takes_the_requested_items_of_every_chosen_node_once() 
 }
 
 #[test]
+fn a_crawl_starts_from_a_host_a_folder_or_a_page() {
+    let _turn = serial();
+    let (ctx, t, _ev) = tool();
+    traffic(&ctx, &t);
+    let rows = t.tree();
+    let (host, a, q) = (rows[0].key, row(&rows, "a").key, row(&rows, "?x=1").key);
+    assert!(!labels(&t.node_menu(host)).contains(&MessageActions::CRAWL.to_string()), "nothing crawls");
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = lines.clone();
+    let sink = move |s: Option<&HttpService>, r: Option<&HttpMessage>, _: Option<&HttpMessage>, _: Option<&str>| {
+        heard.lock().unwrap().push(format!("{} {}", s.map(HttpService::url).unwrap_or_default(), r.map(HttpMessage::start_line).unwrap_or_default()));
+    };
+    ctx.register_sink(MessageActions::CRAWLER, Arc::new(sink));
+    for node in [host, a, q] {
+        assert!(t.perform(action(&t.node_menu(node), MessageActions::CRAWL)).is_none());
+    }
+    let expected = ["GET / HTTP/1.1", "GET /a HTTP/1.1", "GET /a/b?x=1 HTTP/1.1"].map(|line| format!("{} {line}", page("/", "200 OK", "text/html", "").service().url()));
+    assert_eq!(*lines.lock().unwrap(), expected);
+}
+
+#[test]
 fn a_second_window_mirrors_the_map_until_it_is_closed() {
     let _turn = serial();
     let (ctx, t, _ev) = tool();

@@ -78,12 +78,17 @@ impl Settings {
             }
             return;
         }
+        self.set_all(&[(key.to_string(), value)]);
+    }
+
+    /// Several at once, none of them a [switch](Self::is_switch): the settings file is written once for all.
+    pub fn set_all(&self, changes: &[(String, &str)]) {
         {
             let mut values = self.values.lock();
-            values.insert(key.to_string(), value.to_string());
-            self.store(&values, key, Some(value));
+            values.extend(changes.iter().map(|(key, value)| (key.clone(), value.to_string())));
+            self.store(&values, &changes.iter().map(|(key, value)| (key.as_str(), Some(*value))).collect::<Vec<_>>());
         }
-        self.notify(key);
+        changes.iter().for_each(|(key, _)| self.notify(key));
     }
 
     pub fn remove(&self, key: &str) {
@@ -93,25 +98,28 @@ impl Settings {
         {
             let mut values = self.values.lock();
             values.shift_remove(key);
-            self.store(&values, key, None);
+            self.store(&values, &[(key, None)]);
         }
         self.notify(key);
     }
 
     /// Nothing is stored of what the project overrides.
-    fn store(&self, values: &IndexMap<String, String>, key: &str, value: Option<&str>) {
-        if in_project(values, key) {
+    fn store(&self, values: &IndexMap<String, String>, changes: &[(&str, Option<&str>)]) {
+        let changes: Vec<_> = changes.iter().copied().filter(|(key, _)| !in_project(values, key)).collect();
+        if changes.is_empty() {
             return;
         }
         if self.persist {
-            PREFS.lock().put(key, value);
+            PREFS.lock().put(&changes);
             return;
         }
         let mut stored = TEST_VALUES.lock();
-        match value {
-            Some(v) => stored.insert(key.to_string(), v.to_string()),
-            None => stored.shift_remove(key),
-        };
+        for (key, value) in changes {
+            match value {
+                Some(v) => stored.insert(key.to_string(), v.to_string()),
+                None => stored.shift_remove(key),
+            };
+        }
     }
 
     /// Whether `key` is the switch of a block that can be overridden for a project.
@@ -246,7 +254,7 @@ pub(crate) fn file_pref(key: &str) -> Option<String> {
 }
 
 pub(crate) fn set_file_pref(key: &str, value: Option<&str>) {
-    PREFS.lock().put(key, value);
+    PREFS.lock().put(&[(key, value)]);
 }
 
 /// The settings file: read once, read again before each change so that another process's changes
@@ -275,11 +283,11 @@ impl FilePrefs {
     }
 
     /// A failure is logged; the change stays in memory.
-    fn put(&mut self, key: &str, value: Option<&str>) {
+    fn put(&mut self, changes: &[(&str, Option<&str>)]) {
         if let Some(now) = Self::read() {
             self.map = Some(now);
         }
-        self.unsaved.insert(key.to_string(), value.map(str::to_string));
+        self.unsaved.extend(changes.iter().map(|(key, value)| (key.to_string(), value.map(str::to_string))));
         let map = self.map.get_or_insert_default();
         for (k, v) in &self.unsaved {
             match v {
@@ -299,7 +307,8 @@ impl FilePrefs {
             Ok(()) => self.unsaved.clear(),
             Err(e) => {
                 let _ = os::remove_file(&tmp);
-                super::Debug::error(&format!("could not save the setting {key} to {}", path.display()), Some(&e));
+                let keys = changes.iter().map(|(key, _)| *key).collect::<Vec<_>>().join(", ");
+                super::Debug::error(&format!("could not save the setting {keys} to {}", path.display()), Some(&e));
             }
         }
     }

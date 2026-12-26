@@ -510,6 +510,8 @@ impl StateIO {
         // From here on the session is this project's, whatever of its state can be read.
         ctx.set_restoring(true);
         let restoring = Restoring(ctx);
+        // What a tool still sends, as a crawl does, is not for the project that is opened.
+        ctx.each_tool("clear its state", |t| t.clear_state());
         // The history and the frames may share the old store, so both leave it before it closes.
         let close_traffic = ctx.store().open(Arc::clone(&store), &entries);
         let close_frames = ctx.ws_store().open(Arc::clone(&store), &frames);
@@ -517,6 +519,7 @@ impl StateIO {
         close_frames();
         ctx.set_project_file(Some(file.to_path_buf()));
         ctx.settings().restore(&[]); // what only the project before this one set
+        // Again: until the switch, what had come in was still scanned and may have raised issues.
         ctx.each_tool("clear its state", |t| t.clear_state());
         if let Some(block) = &snapshot
             && let Err(e) = Self::apply_session_state(ctx, block)

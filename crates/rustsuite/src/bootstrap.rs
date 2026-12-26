@@ -16,7 +16,14 @@ pub struct Registered {
 pub fn register_tools(ctx: &Arc<SuiteContext>) -> Registered {
     let proxy = ProxyUi::new(ctx);
     let core = proxy.core().clone();
-    let tools: Vec<Box<dyn ToolUi>> =
-        vec![rustsuite_agent::tool(ctx), rustsuite_target::tool(ctx), Box::new(proxy), rustsuite_intruder::tool(ctx), rustsuite_repeater::tool(ctx), rustsuite_issue::tool(ctx)];
+    let tools: Vec<Box<dyn ToolUi>> = vec![
+        rustsuite_agent::tool(ctx),
+        rustsuite_target::tool(ctx),
+        Box::new(proxy),
+        rustsuite_intruder::tool(ctx),
+        rustsuite_repeater::tool(ctx),
+        rustsuite_scanner::tool(ctx),
+        rustsuite_issue::tool(ctx),
+    ];
     Registered { tools, proxy_server: Arc::new(move || core.server()) }
 }

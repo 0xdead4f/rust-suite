@@ -170,6 +170,8 @@ fn send_to_a_local_origin_fills_the_response(cx: &mut TestAppContext) {
     assert_eq!(history, "1/1");
     assert!(length.contains(" bytes | ") && length.ends_with(" millis"), "{length}");
     let (_, resp) = cx.read(|cx| view.read(cx).editors(1)).expect("the tab's editors");
+    // The model has it before the editor.
+    wait(cx, "the response in its editor", |cx| !text_of(cx, &resp).is_empty());
     let shown = text_of(cx, &resp);
     assert!(shown.starts_with("HTTP/1.1 200 OK") && shown.ends_with("hello /hello"), "{shown}");
     shows(cx, window, &["Done", &length, "1/1"]);
@@ -191,7 +193,7 @@ fn the_arrows_step_through_the_tab_history(cx: &mut TestAppContext) {
     cx.update(|cx| req.update(cx, |e, cx| e.set_message(Some(svc.clone()), Some(get("/second")), None, cx)));
     click(cx, window, "repeater-send");
     wait(cx, "the second response", |cx| front(cx, &core, &view).2 == "2/2");
-    assert!(text_of(cx, &resp).ends_with("hello /second"));
+    wait(cx, "the second response in its editor", |cx| text_of(cx, &resp).ends_with("hello /second"));
 
     click(cx, window, "repeater-prev");
     assert_eq!(front(cx, &core, &view).2, "1/2");

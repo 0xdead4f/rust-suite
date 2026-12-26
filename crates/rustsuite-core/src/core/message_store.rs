@@ -154,14 +154,13 @@ impl MessageStore {
         if e.number() == 0 {
             return;
         }
-        {
-            let _changing = self.changing.lock();
-            // One of a project that was open before is not written into this one.
-            let ours = self.inner.lock().borrow().iter().rev().any(|x| Arc::ptr_eq(x, e));
-            if ours {
-                self.disk.submit((Change::Update, Arc::clone(e)), e.bytes());
-            }
+        let _changing = self.changing.lock();
+        // One of a project that was open before is nothing to this one.
+        let ours = self.inner.lock().borrow().iter().rev().any(|x| Arc::ptr_eq(x, e));
+        if !ours {
+            return;
         }
+        self.disk.submit((Change::Update, Arc::clone(e)), e.bytes());
         for l in self.listeners.snapshot().iter() {
             l.entry_updated(e);
         }
