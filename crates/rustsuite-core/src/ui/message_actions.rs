@@ -2,6 +2,7 @@
 
 use super::message_editor::capitalise;
 use crate::core::{Bytes, HttpMessage, HttpService, LogEntry, SuiteContext};
+use crate::crawler;
 use crate::issues::Issues;
 use std::sync::{Arc, LazyLock};
 use url::Url;
@@ -22,8 +23,14 @@ impl MessageActions {
     /// The tool that "Add to finding" hands messages to.
     pub const FINDINGS: &'static str = Issues::TOOL;
     pub const ADD_TO_FINDING: &'static str = "Add to finding";
+    /// The tool that "Crawl from here" hands messages to.
+    pub const CRAWLER: &'static str = crawler::TOOL;
+    pub const CRAWL: &'static str = "Crawl from here";
+    /// The tool that "Active scan" hands messages to: the rule-based active scanner.
+    pub const ACTIVE_SCANNER: &'static str = "active-scan";
+    pub const ACTIVE_SCAN: &'static str = "Active scan";
     /// Those that take a whole exchange, from where in the history it is, and not a request to send again.
-    pub const EXCHANGE: [&'static str; 3] = [Self::AGENT, Self::SCANNER, Self::FINDINGS];
+    pub const EXCHANGE: [&'static str; 4] = [Self::AGENT, Self::SCANNER, Self::FINDINGS, Self::ACTIVE_SCANNER];
     /// A model's context holds no more than this many anyway, and each is read whole.
     pub const MAX_ASKED: usize = 50;
 
@@ -33,6 +40,8 @@ impl MessageActions {
             Self::AGENT => Self::ASK_AI.into(),
             Self::SCANNER => Self::AI_SCAN.into(),
             Self::FINDINGS => Self::ADD_TO_FINDING.into(),
+            Self::CRAWLER => Self::CRAWL.into(),
+            Self::ACTIVE_SCANNER => Self::ACTIVE_SCAN.into(),
             _ => format!("Send to {}", capitalise(tool)),
         }
     }

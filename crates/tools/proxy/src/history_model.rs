@@ -216,7 +216,18 @@ impl HistoryTable {
     pub fn choice(ctx: &Arc<SuiteContext>, entries: &[Arc<LogEntry>], window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = Arc::new(HistoryModel::new(None));
         model.reload(entries);
-        Self::full(&model, HistoryContextMenu::with_resolver(ctx), window, cx)
+        Self::live(ctx, &model, window, cx)
+    }
+
+    /// The entries of `model`, whose owner adds to it. The menu has nothing to delete them with.
+    pub fn live(ctx: &Arc<SuiteContext>, model: &Arc<HistoryModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::full(model, HistoryContextMenu::with_resolver(ctx), window, cx)
+    }
+
+    /// List `entries` too. What is selected stays so.
+    pub fn add(&self, entries: &[Arc<LogEntry>], cx: &App) {
+        let model = &self.table.read(cx).delegate().model;
+        entries.iter().for_each(|e| model.add(e));
     }
 
     /// Leave the rows that have `text` in their number, method, address or status, the case of ASCII letters ignored. Those chosen

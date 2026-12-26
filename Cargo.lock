@@ -6988,6 +6988,7 @@ dependencies = [
  "rustsuite-issue",
  "rustsuite-proxy",
  "rustsuite-repeater",
+ "rustsuite-scanner",
  "rustsuite-target",
  "rustsuite-ui",
 ]
@@ -7098,6 +7099,17 @@ dependencies = [
  "gpui-kit",
  "parking_lot",
  "rustsuite-core",
+ "rustsuite-ui",
+ "serde_json",
+]
+
+[[package]]
+name = "rustsuite-scanner"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "rustsuite-core",
+ "rustsuite-proxy",
  "rustsuite-ui",
  "serde_json",
 ]

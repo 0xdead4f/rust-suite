@@ -888,6 +888,10 @@ impl TargetTool {
                 v.push(item("Request in browser", true, TargetAction::RequestInBrowser(le.clone())));
             }
             v.push(TargetMenuItem::Separator);
+        } else if let Some(svc) = svc.as_ref().filter(|_| sinks.iter().any(|t| t == MessageActions::CRAWLER)) {
+            let start = le.clone().unwrap_or_else(|| Arc::new(LogEntry::link(svc.clone(), link_request(svc, if node.is_host { "/" } else { &node.path }))));
+            v.push(item(MessageActions::CRAWL, true, TargetAction::SendTo(MessageActions::CRAWLER.into(), vec![start])));
+            v.push(TargetMenuItem::Separator);
         }
         v.push(item(&format!("Delete {}", if single { "item" } else { word }), true, TargetAction::DeleteNode(key)));
         match (single, &le) {

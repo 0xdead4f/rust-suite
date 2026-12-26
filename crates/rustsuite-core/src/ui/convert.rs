@@ -76,7 +76,7 @@ impl Convert {
         s.encode_utf16().map(|c| format!("&#x{c:x};")).collect()
     }
 
-    /// Numeric entities and a few names; an entity that does not decode is left as it is.
+    /// Numeric entities, the names of Latin-1 and a few more; an entity that does not decode is left as it is.
     pub fn html_decode(s: &str) -> String {
         let u = units(s);
         let mut b = Vec::with_capacity(u.len());
@@ -88,8 +88,9 @@ impl Convert {
                 i += 1;
                 continue;
             }
-            let semi = (i..u.len()).find(|&k| u[k] == u16::from(b';'));
-            let decoded = semi.filter(|&semi| semi - i <= 12).and_then(|semi| decode_entity(&String::from_utf16_lossy(&u[i + 1..semi])).map(|d| (d, semi)));
+            // No entity is longer, and a text of many `&` must not be searched to its end for each.
+            let semi = (i..u.len().min(i + 13)).find(|&k| u[k] == u16::from(b';'));
+            let decoded = semi.and_then(|semi| decode_entity(&String::from_utf16_lossy(&u[i + 1..semi])).map(|d| (d, semi)));
             match decoded {
                 Some((d, semi)) => {
                     b.push(d);
@@ -142,6 +143,16 @@ fn codes(s: &str, pre: &str, post: &str, sep: &str) -> String {
     s.encode_utf16().map(|c| format!("{pre}{c}{post}")).collect::<Vec<_>>().join(sep)
 }
 
+/// The names of the characters from U+00A0 to U+00FF.
+const LATIN1: [&str; 96] = [
+    "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf", "laquo", "not", "shy", "reg", "macr", "deg", "plusmn", "sup2", "sup3", "acute",
+    "micro", "para", "middot", "cedil", "sup1", "ordm", "raquo", "frac14", "frac12", "frac34", "iquest", "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig", "Ccedil",
+    "Egrave", "Eacute", "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml", "ETH", "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times", "Oslash", "Ugrave",
+    "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig", "agrave", "aacute", "acirc", "atilde", "auml", "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc", "euml",
+    "igrave", "iacute", "icirc", "iuml", "eth", "ntilde", "ograve", "oacute", "ocirc", "otilde", "ouml", "divide", "oslash", "ugrave", "uacute", "ucirc", "uuml", "yacute",
+    "thorn", "yuml",
+];
+
 /// One UTF-16 unit.
 fn decode_entity(ent: &str) -> Option<u16> {
     // The low 16 bits of a possibly signed value.
@@ -157,9 +168,6 @@ fn decode_entity(ent: &str) -> Option<u16> {
         "amp" => '&',
         "quot" => '"',
         "apos" => '\'',
-        "nbsp" => '\u{A0}',
-        "copy" => '\u{A9}',
-        "reg" => '\u{AE}',
-        _ => return None,
+        _ => return LATIN1.iter().position(|name| *name == ent).map(|at| 0xA0 + at as u16),
     } as u16)
 }

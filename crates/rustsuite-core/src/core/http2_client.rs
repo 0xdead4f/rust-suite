@@ -1,6 +1,6 @@
-use super::http_client::{TIMEOUT, connect_at, connect_tcp_or, explain, now_ms, route_key};
+use super::http_client::{TIMEOUT, connect_at, connect_tcp_or, explain, now_ms, route_key, unpack_within};
 use super::network_config::{check_identity, os_message, sni_name, tls_failure};
-use super::{Bytes, HttpClient, HttpClientOptions, HttpClientResult, HttpMessage, HttpMode, HttpService, InetAddress, NetworkConfig, TlsContext, rooted};
+use super::{Bytes, HttpClientOptions, HttpClientResult, HttpMessage, HttpMode, HttpService, InetAddress, NetworkConfig, TlsContext, rooted};
 use http_body_util::{BodyExt, Full};
 use hyper::Uri;
 use hyper::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
@@ -248,6 +248,8 @@ fn exchange(svc: &HttpService, req: &HttpMessage, opt: &HttpClientOptions) -> Re
         ms if ms < 0 => 2000,
         ms => i64::from(ms),
     };
+    let most = if opt.max_response_bytes == 0 { usize::MAX } else { opt.max_response_bytes };
+    let longest = opt.cut_at(0);
     let rt = RUNTIME.as_ref().map_err(Clone::clone)?;
     let (tx, rx) = mpsc::channel();
     rt.spawn(async move {
@@ -257,11 +259,12 @@ fn exchange(svc: &HttpService, req: &HttpMessage, opt: &HttpClientOptions) -> Re
                 Ok(Err(e)) => return Err(describe(&e)),
                 Ok(Ok(r)) => r,
             };
+            let cut_at = now_ms().saturating_add(longest);
             let (head, mut incoming) = resp.into_parts();
             let streaming = listed_stream || (NetworkConfig::event_streams_stream() && is_event_stream(&head.headers));
             let until = streaming.then(|| now_ms().saturating_add(follow_ms));
             let mut body = Vec::new();
-            while until.is_none_or(|t| now_ms() < t) {
+            while body.len() < most && now_ms() < cut_at && until.is_none_or(|t| now_ms() < t) {
                 let wait = until.map_or(read_timeout, |t| Duration::from_millis((t - now_ms()).max(0) as u64));
                 match tokio::time::timeout(wait, incoming.frame()).await {
                     Err(_) if streaming => break,
@@ -274,6 +277,7 @@ fn exchange(svc: &HttpService, req: &HttpMessage, opt: &HttpClientOptions) -> Re
                     }
                 }
             }
+            body.truncate(most);
             Ok((head, body))
         }
         .await;
@@ -292,9 +296,7 @@ fn exchange(svc: &HttpService, req: &HttpMessage, opt: &HttpClientOptions) -> Re
     raw.extend_from_slice(b"\r\n");
     raw.extend_from_slice(&body);
     let mut out = HttpMessage::new(raw);
-    if opt.unpack_gzip {
-        HttpClient::unpack(&mut out);
-    }
+    unpack_within(&mut out, opt);
     let remote_ip = head.extensions.get::<RemoteIp>().map_or(String::new(), |ip| ip.0.clone());
     Ok((out, remote_ip))
 }

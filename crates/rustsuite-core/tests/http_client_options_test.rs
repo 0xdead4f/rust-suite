@@ -275,6 +275,26 @@ fn a_stream_that_never_falls_quiet_stops_at_its_timeout_in_both_modes() {
 }
 
 #[test]
+fn a_response_without_end_is_cut_where_the_options_say() {
+    let _serial = SERIAL.lock();
+    for head in ["Content-Length: 1000000000", "Transfer-Encoding: chunked", "X: y"] {
+        let s = Server::new(move |_, out| {
+            send(out, &format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\n{head}\r\n\r\n"))?;
+            loop {
+                send(out, &format!("400\r\n{}\r\n", "a".repeat(0x400)))?;
+            }
+        });
+        for mode in [HttpMode::Http1, HttpMode::Http2] {
+            let opt = HttpClientOptions { mode, max_response_bytes: 100_000, ..HttpClientOptions::new() };
+            let r = HttpClient::new().send(&s.service(), &get("/"), &opt);
+            let length = r.response.as_ref().unwrap().body().len();
+            assert!(r.ok() && (90_000..=100_000).contains(&length), "{mode} {head}: {length} {}", r.error);
+        }
+        assert_eq!(s.connections.load(Ordering::SeqCst), 2, "none is used again");
+    }
+}
+
+#[test]
 fn a_body_that_stalls_over_the_http2_client_is_a_timeout() {
     let _serial = SERIAL.lock();
     let s = Server::new(|_, out| {
@@ -428,5 +448,25 @@ fn a_chunked_response_cut_short_shows_it_in_its_length() {
         });
         let r = HttpClient::new().send(&s.service(), &get("/"), &HttpClientOptions::new());
         assert_eq!(r.response.and_then(|m| m.header("Content-Length")).as_deref(), Some(length), "{cut:?}");
+    }
+}
+
+#[test]
+fn a_response_that_goes_on_is_cut_after_the_time_the_options_give() {
+    let _serial = SERIAL.lock();
+    let s = Server::new(|_, out| {
+        // The time before it begins does not count.
+        thread::sleep(Duration::from_millis(800));
+        send(out, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")?;
+        loop {
+            send(out, "1\r\na\r\n")?;
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+    for mode in [HttpMode::Http1, HttpMode::Http2] {
+        let opt = HttpClientOptions { mode, max_response_ms: 600, ..HttpClientOptions::new() };
+        let r = HttpClient::new().send(&s.service(), &get("/"), &opt);
+        assert!(r.ok() && r.response.as_ref().unwrap().body_text().starts_with("aa"), "{mode}: {}", r.error);
+        assert!((1300..4000).contains(&r.millis), "{mode}: took {} ms", r.millis);
     }
 }

@@ -47,7 +47,8 @@ site in a browser beside the chat, and hands you each finding with the requests 
 | **Repeater** | Edit a request, send it again, over HTTP/2 where the server offers it, and step through the tab's history. |
 | **Intruder** | Automate a request with Sniper, Battering ram, Pitchfork and Cluster bomb attacks. Twelve payload types, processing rules, grep columns and resource pools. |
 | **Target** | See the site map built from your traffic, and set the scope: the agent keeps to it, and the other tools can be limited to it. |
-| **Issue** | Keep the findings of the project, yours and the agent's, with the requests that show them. |
+| **Scanner** | Crawl a site from any request, let the passive rules of ZAP read all that is recorded without sending anything, and run its active rules against chosen requests to find holes like SQL injection and XSS. |
+| **Issue** | Keep the findings of the project, yours, the agent's and the scanner's, with the requests that show them. |
 | **MCP server** | Let Claude Code and other MCP clients read the traffic and use the Proxy, Repeater, Intruder and Target. |
 
 | Proxy | Repeater |
@@ -105,6 +106,23 @@ checkout to the application menu.
 2. In **Target > Site map**, right-click the site and choose **Add to scope**. The agent sees only what is in scope and
    what you attach.
 3. Right-click a request and choose **Ask AI**, or open the **AI Agent** tab and ask.
+
+**Crawl a site**
+
+1. Right-click a request, or a host in **Target > Site map**, and choose **Crawl from here**. **Scanner > Crawls > New crawl** starts
+   at an address of your own.
+2. The crawl stays on that host, and inside the scope when there is one. It submits the forms it finds with made-up values, so crawl only
+   what you may change.
+3. What it fetches is in **Target > Site map**, and Search finds it. The passive scan reads it, with all else you browse, and lists what it finds in
+   **Issue**. Choose its rules in **Scanner > Passive scan**.
+
+**Active scan a target**
+
+1. Right-click one or more requests anywhere in the suite, or a host in **Target > Site map**, and choose **Active scan**. Confirm in the dialog.
+2. It sends crafted requests to each parameter of those requests, and finds holes like SQL injection, cross-site scripting, path traversal,
+   OS command injection and open redirects. **Only run it against sites you are allowed to test, as it sends attacks.**
+3. What it finds is in **Issue**, with the attack requests that show it. Choose and tune its rules in **Scanner > Active rules**; only the
+   release rules are on to begin with.
 
 **To use your own browser**, set its HTTP and HTTPS proxy to `127.0.0.1:8080`, visit <http://rustsuite/> through it, and
 install the CA certificate linked there. Remove the certificate when you are done testing.
@@ -186,12 +204,12 @@ RustSuite does not ask before it sends a request for a client, so let your clien
 
 ## Issue
 
-The **Issue** tab lists the findings of the project: what the agent reports, and what you write down yourself.
+The **Issue** tab lists the findings of the project: what the agent reports, what the passive scan finds, and what you write down yourself.
 
 - **Add one from a request.** Right-click requests anywhere and choose **Add to finding**, for a new finding or one you
   have. **New finding...** in the tab lets you choose the requests from the history.
 - **Decide what it is.** Mark a finding as confirmed or as a false positive, and set its severity and confidence. The
-  agent only adds requests to a finding you have changed, and does not report a false positive again.
+  agent and the scanner only add requests to a finding you have changed, and do not report a false positive again.
 - **Write it up.** Correct the description and the fix, both in Markdown, and add notes of your own.
 - **Hand it on.** Copy one finding, or save all that are listed, as Markdown.
 
@@ -252,7 +270,8 @@ cargo fmt --all
 
 RustSuite is released under [AGPL-3.0](LICENSE). It is a rewrite in Rust of
 [Open Suite](https://github.com/open-web-security/open-suite) by Scott Sturrock and its contributors, reduced to
-Proxy, Repeater, Intruder and Target, with the AI Agent, MCP and Issue added; [NOTICE.md](NOTICE.md) lists the changes.
-It is not affiliated with the Rust Foundation, the Rust project or PortSwigger, the maker of Burp Suite.
+Proxy, Repeater, Intruder and Target, with the AI Agent, MCP, Scanner and Issue added. The crawler and the passive and active
+scan rules are ported from [ZAP](https://github.com/zaproxy/zaproxy). [NOTICE.md](NOTICE.md) lists the changes and the sources.
+It is not affiliated with ZAP, the Rust Foundation, the Rust project or PortSwigger, the maker of Burp Suite.
 
 The logo is an R with an arrow cut clean through it: a request comes in, passes through your hands, and goes on.

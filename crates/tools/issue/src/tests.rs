@@ -275,6 +275,41 @@ fn what_is_marked_stays_in_sight_until_another_is_selected(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_request_that_is_added_leaves_the_one_being_read(cx: &mut TestAppContext) {
+    let mut tab = Tab::open(cx);
+    let entries = ["/a", "/b", "/c"].map(|path| tab.sent(path));
+    let mut of_two = issue("A", Severity::High);
+    of_two.tag(&entries[..2]);
+    let id = tab.ctx.issues().add(of_two);
+    tab.select(0);
+    // The newest is the first row and selected.
+    tab.act(|window, cx| window.within("history-table").click(("history", 1usize), cx));
+    tab.ctx.issues().edit(&id, |issue| issue.tag(&entries[2..]));
+    assert!(tab.says("Shown by 3 requests"), "{:?}", tab.texts());
+    tab.click("issue-untag");
+    assert_eq!(tab.only().finding.requests, [entries[1].number(), entries[2].number()], "/a was still the one selected");
+}
+
+#[gpui_kit::test]
+fn another_copy_of_the_project_shows_its_own_requests(cx: &mut TestAppContext) {
+    let mut tab = Tab::open(cx);
+    let entries = ["/a", "/b"].map(|path| tab.sent(path));
+    let mut one = issue("A", Severity::High);
+    one.tag(&entries[..1]);
+    tab.ctx.issues().add(one);
+    tab.select(0);
+    // It has the same finding, with one more request, and its history lacks the first.
+    let mut copy = tab.only();
+    copy.finding.requests.push(entries[1].number());
+    tab.ctx.set_restoring(true);
+    tab.ctx.issues().clear();
+    tab.ctx.store().replace_all(&entries[1..]);
+    tab.ctx.issues().restore(serde_json::json!({"v": 1, "issues": [copy]}));
+    tab.ctx.set_restoring(false);
+    assert!(tab.says("1 of which the history no longer has"), "{:?}", tab.texts());
+}
+
+#[gpui_kit::test]
 fn a_new_finding_is_shown_by_requests_chosen_from_the_history(cx: &mut TestAppContext) {
     let mut tab = Tab::open(cx);
     let (a, b, _) = (tab.sent("/a"), tab.sent("/b"), tab.sent("/c"));

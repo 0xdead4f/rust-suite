@@ -61,6 +61,11 @@ pub fn split_url(url: &str) -> Option<(&str, &str, &str)> {
     named.then_some((scheme, authority, rest))
 }
 
+/// Whether it is a token of HTTP, such as a method or the name of a header.
+pub(crate) fn is_token(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
 /// A request target starts at the root, though a URL may go from its host straight to a query.
 pub fn rooted(target: &str) -> String {
     if target.starts_with('/') { target.to_string() } else { format!("/{target}") }

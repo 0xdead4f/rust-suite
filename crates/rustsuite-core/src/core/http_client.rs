@@ -47,6 +47,11 @@ pub struct HttpClientOptions {
     pub h2_strip_connection: bool,
     /// How long a streaming response is read for, in milliseconds; 0 reads until it ends, -1 uses the read timeout.
     pub stream_timeout_ms: i32,
+    /// A longer answer is cut off there, and its connection closed; 0 for any length. Over HTTP/1 its head and chunk sizes
+    /// count too.
+    pub max_response_bytes: usize,
+    /// One that still comes this long after its first byte is cut off as well, in milliseconds; 0 for any time.
+    pub max_response_ms: i32,
     /// Over HTTP/1 only. With it a stream is read for as long as it runs.
     pub stream_to: Option<StreamSink>,
     pub mode: HttpMode,
@@ -69,6 +74,8 @@ impl Default for HttpClientOptions {
             h2_reuse: true,
             h2_strip_connection: true,
             stream_timeout_ms: -1,
+            max_response_bytes: 0,
+            max_response_ms: 0,
             stream_to: None,
             mode: HttpMode::Http1,
         }
@@ -78,6 +85,11 @@ impl Default for HttpClientOptions {
 impl HttpClientOptions {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// When an answer is cut off that began at `began`.
+    pub(super) fn cut_at(&self, began: i64) -> i64 {
+        if self.max_response_ms == 0 { i64::MAX } else { began.saturating_add(self.max_response_ms.into()) }
     }
 }
 
@@ -683,12 +695,14 @@ fn exchange_on(
     r.sent_at = sent;
     // Buffered, so the head is not read a byte per socket read; the interim and final responses share
     // the buffer.
-    let mut timed = io::BufReader::with_capacity(16 * 1024, Timed { sock: &s, sent, first_byte: &mut r.first_byte_millis });
+    let mut timed = io::BufReader::with_capacity(16 * 1024, Timed { sock: &s, sent, longest: opt.cut_at(0), until: i64::MAX, first_byte: &mut r.first_byte_millis });
 
     let mut framed = [false; 2];
     let stream_url = NetworkConfig::streams(svc, &request.path());
     let method = request.method();
-    let mut read = || HttpClient::read_response_with(&mut timed, &method, Some(&*s), opt.stream_timeout_ms, Some(&mut framed), stream_url, opt.stream_to.as_ref());
+    let most = if opt.max_response_bytes == 0 { u64::MAX } else { opt.max_response_bytes as u64 };
+    let mut read =
+        || HttpClient::read_response_with(&mut (&mut timed).take(most), &method, Some(&*s), opt.stream_timeout_ms, Some(&mut framed), stream_url, opt.stream_to.as_ref());
     let mut raw = read()?;
     // The real response follows the interim ones. After a 101 the connection speaks another protocol.
     for _ in 0..5 {
@@ -700,7 +714,8 @@ fn exchange_on(
         }
         raw = read()?;
     }
-    let leftover = !timed.buffer().is_empty();
+    // Or cut off, and then the rest of it is still to come.
+    let leftover = !timed.buffer().is_empty() || now_ms() >= timed.get_ref().until;
     if raw.is_empty() {
         r.error = "empty response".to_string();
         return Ok(());
@@ -711,11 +726,21 @@ fn exchange_on(
     }
     // After an interim response the real one would be taken for the answer to the next request.
     *keep = opt.keep_alive && framed[0] && !leftover && resp.status_code() >= 200 && !closes(request) && !closes(&resp) && is_whole(request);
-    if opt.unpack_gzip {
-        HttpClient::unpack(&mut resp);
-    }
+    unpack_within(&mut resp, opt);
     r.response = Some(resp);
     Ok(())
+}
+
+/// Unpacks `m` if the options say so, and no more of it than they let an answer have. The length in its head stays that of the
+/// whole, as in any answer that was cut off.
+pub(super) fn unpack_within(m: &mut HttpMessage, opt: &HttpClientOptions) {
+    if opt.unpack_gzip {
+        HttpClient::unpack(m);
+        if opt.max_response_bytes != 0 && m.body().len() > opt.max_response_bytes {
+            let kept = m.body()[..opt.max_response_bytes].to_vec();
+            m.set_body(&kept);
+        }
+    }
 }
 
 /// Where a redirect leads and the target to ask for there: as the server wrote it, unless it is
@@ -868,19 +893,26 @@ fn keep_idle(svc: &HttpService, socket: Option<Arc<ClientSocket>>) {
     idle.entry(key).or_default().push(Idle { socket, since });
 }
 
-/// Notes when the first byte arrives.
+/// Notes when the first byte arrives, and ends `longest` after it, at `until`.
 struct Timed<'a> {
     sock: &'a ClientSocket,
     sent: i64,
+    longest: i64,
+    until: i64,
     first_byte: &'a mut i64,
 }
 
 impl Read for Timed<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if now_ms() >= self.until {
+            return Ok(0);
+        }
         let mut s = self.sock;
         let n = s.read(buf)?;
         if n > 0 && *self.first_byte < 0 {
-            *self.first_byte = now_ms() - self.sent;
+            let now = now_ms();
+            *self.first_byte = now - self.sent;
+            self.until = now.saturating_add(self.longest);
         }
         Ok(n)
     }

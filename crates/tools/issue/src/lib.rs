@@ -1,4 +1,4 @@
-//! The Issue tool: the findings of the project, which the agent and the user report, to confirm, correct and hand on.
+//! The Issue tool: the findings of the project, which the scanner, the agent and the user report, to confirm, correct and hand on.
 //! What it keeps is `rustsuite_core::issues`'.
 
 use std::collections::HashSet;

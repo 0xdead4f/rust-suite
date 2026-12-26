@@ -27,8 +27,8 @@ use crate::form::Form;
 use crate::table::IssueRows;
 use crate::{Sink, recorded};
 
-const NONE: &str = "Right-click a request anywhere in the suite and choose Add to finding, or write one down here. What the AI Agent can show to be wrong \
-    in a scan or a chat is listed here too.";
+const NONE: &str = "Right-click a request anywhere in the suite and choose Add to finding, or write one down here. What the passive scan finds, and what \
+    the AI Agent can show to be wrong in a scan or a chat, is listed here too.";
 
 /// The tagged requests of the finding on show.
 struct Tagged {
@@ -67,7 +67,13 @@ impl IssueView {
         })
         .detach();
         // Told whether something was found, rather than a project opened.
-        let changed = bridge::connect_in(window, cx, |v: &mut Self, live: Vec<bool>, window, cx| v.refresh(live.contains(&true), window, cx));
+        let changed = bridge::connect_in(window, cx, |v: &mut Self, live: Vec<bool>, window, cx| {
+            if live.contains(&false) {
+                // Another copy of the project may have the finding on show too, and other requests under the same numbers.
+                v.tagged = None;
+            }
+            v.refresh(live.contains(&true), window, cx);
+        });
         let weak = Arc::downgrade(ctx);
         ctx.issues().listen(move || {
             changed.post(weak.upgrade().is_some_and(|ctx| !ctx.restoring()));
@@ -131,15 +137,31 @@ impl IssueView {
 
     fn show(&mut self, issue: Option<Issue>, window: &mut Window, cx: &mut Context<Self>) {
         let numbers = issue.as_ref().map(|i| i.finding.requests.clone());
-        if self.tagged.as_ref().map(|t| &t.numbers) != numbers.as_ref() || issue.as_ref().map(|i| &i.finding.id) != self.form.issue.as_ref().map(|i| &i.finding.id) {
-            self.tagged = numbers.map(|numbers| self.tag(numbers, window, cx));
+        let same = issue.as_ref().map(|i| &i.finding.id) == self.form.issue.as_ref().map(|i| &i.finding.id);
+        if !same || self.tagged.as_ref().map(|t| &t.numbers) != numbers.as_ref() {
+            let on = self.tagged.as_ref().filter(|t| same && !t.entries.is_empty());
+            let more = on.and_then(|t| numbers.as_ref()?.strip_prefix(t.numbers.as_slice())).map(|more| self.entries(more));
+            match (&mut self.tagged, numbers, more) {
+                // The scanner may have added to them while the user reads one.
+                (Some(tagged), Some(numbers), Some(more)) => {
+                    tagged.list.read(cx).add(&more, cx);
+                    tagged.entries.extend(more);
+                    tagged.numbers = numbers;
+                }
+                (_, numbers, _) => self.tagged = numbers.map(|numbers| self.tag(numbers, window, cx)),
+            }
         }
         self.form.fill(issue, window, cx);
         cx.notify();
     }
 
+    /// Those of `numbers` that the history has.
+    fn entries(&self, numbers: &[i32]) -> Vec<Arc<LogEntry>> {
+        self.ctx.store().all().into_iter().filter(|e| numbers.contains(&e.number())).collect()
+    }
+
     fn tag(&self, numbers: Vec<i32>, window: &mut Window, cx: &mut Context<Self>) -> Tagged {
-        let entries: Vec<_> = self.ctx.store().all().into_iter().filter(|e| numbers.contains(&e.number())).collect();
+        let entries = self.entries(&numbers);
         let list = cx.new(|cx| HistoryTable::listing(&self.ctx, &entries, window, cx));
         cx.subscribe(&list, |v, _, e: &HistorySelected, cx| v.pair.update(cx, |pair, cx| pair.show(e.0.as_ref(), cx))).detach();
         if entries.is_empty() {
